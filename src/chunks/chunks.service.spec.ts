@@ -1,7 +1,9 @@
+import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 
 import { AiService } from '../ai/ai.service';
 import { Job } from '../jobs/entities/job.entity';
+import { JOB_SYNTHESIS_JOB_NAME } from '../jobs/job-synthesis.constants';
 import { ChunksService } from './chunks.service';
 import { Chunk } from './entities/chunk.entity';
 
@@ -22,6 +24,7 @@ describe('ChunksService', () => {
     save: jest.Mock;
     createQueryBuilder: jest.Mock;
   };
+  let jobSynthesisQueue: { add: jest.Mock };
   let staleRecoveryQueryBuilder: UpdateQueryBuilderMock;
   let claimQueryBuilder: UpdateQueryBuilderMock;
   let updateQueryBuilders: UpdateQueryBuilderMock[];
@@ -32,6 +35,9 @@ describe('ChunksService', () => {
     jobRepo = {
       findOne: jest.fn(),
       save: jest.fn((job: Job) => job),
+    };
+    jobSynthesisQueue = {
+      add: jest.fn(),
     };
     staleRecoveryQueryBuilder = makeUpdateQueryBuilderMock();
     claimQueryBuilder = makeUpdateQueryBuilderMock();
@@ -55,6 +61,7 @@ describe('ChunksService', () => {
     service = new ChunksService(
       jobRepo as unknown as Repository<Job>,
       chunkRepo as unknown as Repository<Chunk>,
+      jobSynthesisQueue as unknown as Queue,
       aiService as unknown as AiService,
     );
   });
@@ -199,7 +206,7 @@ describe('ChunksService', () => {
     expect(chunk.lastError).toBe('provider unavailable');
   });
 
-  it('finalizes the parent job for a chunk queue event', async () => {
+  it('queues final synthesis for the parent job after a chunk event completes all chunks', async () => {
     const job = makeJob({ id: 'job-for-chunk' });
     const chunk = makeChunk({ id: 'chunk-for-event', job });
     const completed = makeChunk({
@@ -215,9 +222,17 @@ describe('ChunksService', () => {
 
     const result = await service.finalizeJobForChunk(chunk.id);
 
-    expect(result.job.status).toBe('completed');
+    expect(result.job.status).toBe('synthesizing');
     expect(result.job.totalInputTokens).toBe(8);
     expect(result.job.totalOutputTokens).toBe(2);
+    expect(jobSynthesisQueue.add).toHaveBeenCalledWith(
+      JOB_SYNTHESIS_JOB_NAME,
+      { jobId: job.id },
+      expect.objectContaining({
+        jobId: `synthesis-${job.id}`,
+        attempts: 3,
+      }),
+    );
   });
 
   it('finalizes a job from chunk state without double-counting tokens', async () => {
@@ -246,9 +261,10 @@ describe('ChunksService', () => {
     expect(job.totalOutputTokens).toBe(3);
     expect(job.finalSummary).toBeNull();
     expect(job.lastError).toContain('retryable failed chunks');
+    expect(jobSynthesisQueue.add).not.toHaveBeenCalled();
   });
 
-  it('only marks a job completed when every chunk completed', async () => {
+  it('queues synthesis instead of completing the job when every chunk completed', async () => {
     const first = makeChunk({
       index: 0,
       status: 'completed',
@@ -269,12 +285,20 @@ describe('ChunksService', () => {
     const result = await service.finalizeJobStatus(job.id);
 
     expect(result.hasRetryableFailures).toBe(false);
-    expect(job.status).toBe('completed');
+    expect(job.status).toBe('synthesizing');
     expect(job.completedChunks).toBe(2);
     expect(job.totalInputTokens).toBe(12);
     expect(job.totalOutputTokens).toBe(5);
-    expect(job.finalSummary).toBe('first\nsecond');
-    expect(job.completedAt).toBeInstanceOf(Date);
+    expect(job.finalSummary).toBeNull();
+    expect(job.completedAt).toBeNull();
+    expect(jobSynthesisQueue.add).toHaveBeenCalledWith(
+      JOB_SYNTHESIS_JOB_NAME,
+      { jobId: job.id },
+      expect.objectContaining({
+        jobId: `synthesis-${job.id}`,
+        attempts: 3,
+      }),
+    );
   });
 
   it('marks the job failed when a chunk exhausts retry attempts', async () => {
@@ -293,6 +317,7 @@ describe('ChunksService', () => {
     expect(job.status).toBe('failed');
     expect(job.lastError).toContain('exhausted retry attempts');
     expect(job.failedAt).toBeInstanceOf(Date);
+    expect(jobSynthesisQueue.add).not.toHaveBeenCalled();
   });
 
   function mockClaimedChunk(chunk: Chunk): void {
@@ -332,6 +357,14 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     totalInputTokens: 0,
     totalOutputTokens: 0,
     finalSummary: null,
+    finalSummaryInputTokens: 0,
+    finalSummaryOutputTokens: 0,
+    synthesisAttempts: 0,
+    synthesisMaxAttempts: 3,
+    synthesisLastError: null,
+    synthesisStartedAt: null,
+    synthesisCompletedAt: null,
+    synthesisFailedAt: null,
     lastError: null,
     startedAt: null,
     completedAt: null,
