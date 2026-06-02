@@ -2,27 +2,34 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
 
+import { AiModule } from '../ai/ai.module';
 import { Chunk } from '../chunks/entities/chunk.entity';
 import { JobsService } from './jobs.service';
 import { JobsController } from './jobs.controller';
 import { Job } from './entities/job.entity';
 import { Idempotency } from './entities/idempotency.entity';
+import { JOB_SYNTHESIS_QUEUE_NAME } from './job-synthesis.constants';
+import { JobSynthesisProcessor } from './job-synthesis.processor';
+import { JobSynthesisService } from './job-synthesis.service';
 
 /**
  * Owns the public jobs API and job creation workflow.
  *
  * Phase 2 mapping:
  * - Workflow: creates the parent job and its chunk records.
- * - Tools: enqueues chunk work onto BullMQ after DB commit.
+ * - Tools: enqueues chunk work and processes job-level synthesis work.
  * - Memory: stores job, chunk, and idempotency records.
- * - Guardrails: preserves POST /jobs idempotency.
+ * - Guardrails: preserves POST /jobs idempotency and retries final synthesis
+ *   without reprocessing completed chunks.
  */
 @Module({
   imports: [
     TypeOrmModule.forFeature([Job, Chunk, Idempotency]),
     BullModule.registerQueue({ name: 'analysis' }),
+    BullModule.registerQueue({ name: JOB_SYNTHESIS_QUEUE_NAME }),
+    AiModule,
   ],
-  providers: [JobsService],
+  providers: [JobsService, JobSynthesisProcessor, JobSynthesisService],
   controllers: [JobsController],
 })
 export class JobsModule {}
