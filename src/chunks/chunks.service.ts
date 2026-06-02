@@ -1,10 +1,17 @@
+import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Queue } from 'bullmq';
 import { IsNull, LessThan, Repository } from 'typeorm';
 
 import { AiService } from '../ai/ai.service';
 import { AIResponse } from '../ai/ai.interface';
 import { Job } from '../jobs/entities/job.entity';
+import {
+  DEFAULT_JOB_SYNTHESIS_MAX_ATTEMPTS,
+  JOB_SYNTHESIS_JOB_NAME,
+  JOB_SYNTHESIS_QUEUE_NAME,
+} from '../jobs/job-synthesis.constants';
 import { Chunk } from './entities/chunk.entity';
 
 const STALE_RUNNING_MS = 10 * 60 * 1000;
@@ -22,18 +29,21 @@ interface FinalizedJobState {
  * Coordinates retry-safe chunk execution and parent-job finalization.
  *
  * Phase 2 mapping:
- * - Workflow: advances chunk summarization steps and finalizes the parent job.
+ * - Workflow: advances chunk summarization steps and queues final synthesis.
  * - Orchestrator: gives ChunksProcessor chunk-level actions and event-safe
  *   finalization helpers.
  * - Memory: uses Postgres job/chunk rows as the source of truth.
- * - State Machine: owns chunk and job status transitions.
- * - Guardrails: skips completed chunks and derives job totals from chunks.
+ * - State Machine: owns chunk transitions and moves completed jobs to synthesis.
+ * - Guardrails: skips completed chunks and never completes a job before final
+ *   synthesis succeeds.
  */
 @Injectable()
 export class ChunksService {
   constructor(
     @InjectRepository(Job) private readonly jobRepo: Repository<Job>,
     @InjectRepository(Chunk) private readonly chunkRepo: Repository<Chunk>,
+    @InjectQueue(JOB_SYNTHESIS_QUEUE_NAME)
+    private readonly jobSynthesisQueue: Queue,
     private readonly aiService: AiService,
   ) {}
 
@@ -208,13 +218,13 @@ export class ChunksService {
   }
 
   /**
-   * Recalculates the job from chunk state instead of trusting in-memory counts.
+   * Recalculates chunk progress and queues final synthesis when ready.
    *
    * Phase 2 mapping:
-   * - Workflow: determines whether the whole job is done.
-   * - Memory: derives aggregate totals from completed chunks.
+   * - Workflow: determines whether chunk processing is done.
+   * - Memory: derives aggregate chunk totals from completed chunks.
    * - Evaluation: exposes truthful progress for status endpoints and tests.
-   * - Guardrails: never marks a job completed unless every chunk completed.
+   * - Guardrails: never marks a job completed until final synthesis succeeds.
    */
   async finalizeJobStatus(jobId: string): Promise<FinalizedJobState> {
     const job = await this.jobRepo.findOne({
@@ -250,7 +260,7 @@ export class ChunksService {
     );
 
     if (chunks.length === completedChunks.length) {
-      await this.applyCompletedJobState(job, chunks);
+      await this.applySynthesizingJobState(job);
     } else if (hasExhaustedFailures) {
       this.applyFailedJobState(job, EXHAUSTED_FAILURE_MESSAGE);
     } else {
@@ -398,27 +408,43 @@ export class ChunksService {
     return this.chunkRepo.save(chunk);
   }
 
-  private async applyCompletedJobState(
-    job: Job,
-    chunks: Chunk[],
-  ): Promise<void> {
-    const chunkSummaries = chunks
-      .map((chunk) => chunk.summary)
-      .filter((summary): summary is string => Boolean(summary))
-      .join('\n\n');
+  private async applySynthesizingJobState(job: Job): Promise<void> {
+    if (job.status === 'completed' && job.finalSummary) return;
 
-    const response = await this.aiService.generate({
-      prompt: `Create one coherent overall summary of the document from these chunk summaries:\n\n${chunkSummaries}`,
-      maxTokens: 500,
-    });
+    if (
+      job.status === 'failed' &&
+      job.synthesisAttempts >= job.synthesisMaxAttempts
+    ) {
+      return;
+    }
 
-    job.status = 'completed';
-    job.finalSummary = response.content;
-    job.totalInputTokens += response.inputTokens;
-    job.totalOutputTokens += response.outputTokens;
-    job.completedAt = new Date();
+    job.status = 'synthesizing';
+    job.finalSummary = null;
+    job.completedAt = null;
     job.failedAt = null;
     job.lastError = null;
+    job.synthesisMaxAttempts ||= DEFAULT_JOB_SYNTHESIS_MAX_ATTEMPTS;
+
+    await this.enqueueJobSynthesis(job.id, job.synthesisMaxAttempts);
+  }
+
+  private async enqueueJobSynthesis(
+    jobId: string,
+    maxAttempts: number,
+  ): Promise<void> {
+    await this.jobSynthesisQueue.add(
+      JOB_SYNTHESIS_JOB_NAME,
+      { jobId },
+      {
+        jobId: this.buildJobSynthesisQueueJobId(jobId),
+        attempts: maxAttempts,
+        backoff: { type: 'exponential', delay: 1000 },
+      },
+    );
+  }
+
+  private buildJobSynthesisQueueJobId(jobId: string): string {
+    return `synthesis-${jobId}`;
   }
 
   private applyFailedJobState(job: Job, message: string): void {
