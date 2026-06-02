@@ -1,7 +1,12 @@
 import { Column, Entity, OneToMany, PrimaryColumn } from 'typeorm';
 import { Chunk } from '../../chunks/entities/chunk.entity';
 
-export type JobStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type JobStatus =
+  | 'pending'
+  | 'running'
+  | 'synthesizing'
+  | 'completed'
+  | 'failed';
 
 @Entity()
 export class Job {
@@ -25,6 +30,30 @@ export class Job {
 
   @Column({ nullable: true, type: 'text' })
   finalSummary: string | null;
+
+  @Column({ default: 0 })
+  finalSummaryInputTokens: number;
+
+  @Column({ default: 0 })
+  finalSummaryOutputTokens: number;
+
+  @Column({ default: 0 })
+  synthesisAttempts: number;
+
+  @Column({ default: 3 })
+  synthesisMaxAttempts: number;
+
+  @Column({ nullable: true, type: 'text' })
+  synthesisLastError: string | null;
+
+  @Column({ nullable: true, type: 'timestamp' })
+  synthesisStartedAt: Date | null;
+
+  @Column({ nullable: true, type: 'timestamp' })
+  synthesisCompletedAt: Date | null;
+
+  @Column({ nullable: true, type: 'timestamp' })
+  synthesisFailedAt: Date | null;
 
   @Column({ nullable: true, type: 'text' })
   lastError: string | null;
