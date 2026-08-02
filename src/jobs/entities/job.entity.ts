@@ -1,5 +1,6 @@
-import { Column, Entity, OneToMany, PrimaryColumn } from 'typeorm';
+import { Column, Entity, OneToMany, OneToOne, PrimaryColumn } from 'typeorm';
 import { Chunk } from '../../chunks/entities/chunk.entity';
+import { ExecutionPlan } from '../../workflows/entities/execution-plan.entity';
 
 export type JobStatus =
   | 'pending'
@@ -69,4 +70,7 @@ export class Job {
 
   @OneToMany(() => Chunk, (chunk) => chunk.job)
   chunks: Chunk[];
+
+  @OneToOne(() => ExecutionPlan, (plan) => plan.job)
+  executionPlan: ExecutionPlan;
 }

@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiModule } from '../ai/ai.module';
 import { Job } from '../jobs/entities/job.entity';
 import { JOB_SYNTHESIS_QUEUE_NAME } from '../jobs/job-synthesis.constants';
+import { WorkflowsModule } from '../workflows/workflow.module';
 import { ChunksProcessor } from './chunks.processor';
 import { ChunksService } from './chunks.service';
 import { Chunk } from './entities/chunk.entity';
@@ -25,6 +26,7 @@ import { Chunk } from './entities/chunk.entity';
     BullModule.registerQueue({ name: 'analysis' }),
     BullModule.registerQueue({ name: JOB_SYNTHESIS_QUEUE_NAME }),
     AiModule,
+    WorkflowsModule,
   ],
   providers: [ChunksProcessor, ChunksService],
 })

@@ -12,6 +12,7 @@ import {
   JOB_SYNTHESIS_JOB_NAME,
   JOB_SYNTHESIS_QUEUE_NAME,
 } from '../jobs/job-synthesis.constants';
+import { PlannerService } from '../workflows/planner.service';
 import { Chunk } from './entities/chunk.entity';
 
 const STALE_RUNNING_MS = 10 * 60 * 1000;
@@ -45,6 +46,7 @@ export class ChunksService {
     @InjectQueue(JOB_SYNTHESIS_QUEUE_NAME)
     private readonly jobSynthesisQueue: Queue,
     private readonly aiService: AiService,
+    private readonly plannerService: PlannerService,
   ) {}
 
   /**
@@ -205,15 +207,23 @@ export class ChunksService {
       return this.getChunkAfterMissedClaim(chunkId);
     }
 
+    const claimedChunk = await this.ensureChunkJob(chunk);
+    await this.plannerService.markStepRunning(
+      claimedChunk.job.id,
+      'PROCESS_UNITS',
+      this.jobRepo.manager,
+      { chunkId: claimedChunk.id },
+    );
+
     try {
       const response = await this.aiService.generate({
-        prompt: `Summarize this:\n${chunk.content}`,
+        prompt: `Summarize this:\n${claimedChunk.content}`,
         maxTokens: 500,
       });
 
-      return this.markChunkCompleted(chunk, response);
+      return this.markChunkCompleted(claimedChunk, response);
     } catch (error) {
-      return this.markChunkFailed(chunk, error);
+      return this.markChunkFailed(claimedChunk, error);
     }
   }
 
@@ -258,11 +268,33 @@ export class ChunksService {
       (total, chunk) => total + chunk.outputTokens,
       0,
     );
+    const allChunksCompleted =
+      job.totalChunks > 0 &&
+      chunks.length === job.totalChunks &&
+      completedChunks.length === job.totalChunks;
 
-    if (chunks.length === completedChunks.length) {
+    if (allChunksCompleted) {
+      await this.plannerService.markStepDone(
+        jobId,
+        'PROCESS_UNITS',
+        this.jobRepo.manager,
+        { completedChunks: completedChunks.length },
+      );
       await this.applySynthesizingJobState(job);
     } else if (hasExhaustedFailures) {
+      await this.plannerService.markStepFailed(
+        jobId,
+        'PROCESS_UNITS',
+        this.jobRepo.manager,
+        EXHAUSTED_FAILURE_MESSAGE,
+      );
       this.applyFailedJobState(job, EXHAUSTED_FAILURE_MESSAGE);
+      await this.plannerService.markStepFailed(
+        jobId,
+        'FINALIZE',
+        this.jobRepo.manager,
+        EXHAUSTED_FAILURE_MESSAGE,
+      );
     } else {
       job.status = 'running';
       job.completedAt = null;
@@ -376,6 +408,18 @@ export class ChunksService {
     }
 
     return chunk;
+  }
+
+  /**
+   * Claimed rows returned from an atomic UPDATE may not include relations.
+   * Runtime plan tracking needs the parent job id, so load it when missing.
+   */
+  private async ensureChunkJob(chunk: Chunk): Promise<Chunk> {
+    if (chunk.job?.id) {
+      return chunk;
+    }
+
+    return this.getChunkAfterMissedClaim(chunk.id);
   }
 
   private async markJobRunning(job: Job): Promise<Job> {

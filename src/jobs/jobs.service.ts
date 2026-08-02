@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { Chunk } from '../chunks/entities/chunk.entity';
 import { Job } from './entities/job.entity';
 import { Idempotency } from './entities/idempotency.entity';
+import { PlannerService } from '../workflows/planner.service';
 
 const DEFAULT_CHUNK_MAX_ATTEMPTS = 3;
 const CHUNK_QUEUE_JOB_NAME = 'analyze-chunk';
@@ -29,6 +30,7 @@ export class JobsService {
   constructor(
     @InjectQueue('analysis') private queue: Queue,
     @InjectRepository(Job) private jobRepo: Repository<Job>,
+    private readonly plannerService: PlannerService,
   ) {}
 
   /**
@@ -45,6 +47,7 @@ export class JobsService {
     text: string,
     headers: { idempotencyKey?: string },
   ): Promise<{ jobId: string; reused: boolean }> {
+    this.validateCreateJobInput(text);
     const key = headers.idempotencyKey?.trim();
     if (!key) {
       throw new BadRequestException('Idempotency-Key header is required');
@@ -95,8 +98,24 @@ export class JobsService {
         const job = manager.create(Job, { id: jobId, status: 'pending' });
         await manager.save(job);
 
+        //create plan per workflow type
+        await this.plannerService.createPlan('DOCUMENT_ANALYSIS', job, manager);
+        await this.plannerService.markStepDone(
+          jobId,
+          'VALIDATE_INPUT',
+          manager,
+          { textLength: text.length },
+        );
+
         // 3) Create chunks
-        const chunks = this.chunkText(text, 100);
+        const chunks = this.chunkText(text, 1500);
+        await this.plannerService.markStepRunning(
+          jobId,
+          'PREPARE_UNITS',
+          manager,
+          { chunkSize: 100, textLength: text.length },
+        );
+
         const chunksToEnqueue: CreatedChunkJob[] = [];
         for (let i = 0; i < chunks.length; i++) {
           const chunk = manager.create(Chunk, {
@@ -116,6 +135,12 @@ export class JobsService {
 
         job.totalChunks = chunks.length;
         await manager.save(job);
+        await this.plannerService.markStepDone(
+          jobId,
+          'PREPARE_UNITS',
+          manager,
+          { totalChunks: chunks.length },
+        );
 
         return { jobId, reused: false, chunksToEnqueue };
       },
@@ -132,7 +157,7 @@ export class JobsService {
   async getJob(id: string) {
     return this.jobRepo.findOne({
       where: { id },
-      relations: ['chunks'],
+      relations: ['chunks', 'executionPlan', 'executionPlan.steps'],
     });
   }
 
@@ -164,11 +189,126 @@ export class JobsService {
     return `chunk-${chunkId}`;
   }
 
-  private chunkText(text: string, size: number): string[] {
-    const chunks: string[] = [];
-    for (let i = 0; i < text.length; i += size) {
-      chunks.push(text.slice(i, i + size));
+  /**
+   * Validates the external job input before any durable execution state exists.
+   *
+   * If this fails, no Job or ExecutionPlan is created. Once a plan exists, the
+   * matching VALIDATE_INPUT step can truthfully be marked as DONE.
+   */
+  private validateCreateJobInput(text: string): void {
+    if (typeof text !== 'string' || text.trim().length === 0) {
+      throw new BadRequestException('text is required');
     }
+  }
+
+  private chunkText(text: string, maxChars: number): string[] {
+    const normalized = text.replace(/\r\n/g, '\n').trim();
+    if (!normalized) return [];
+
+    const paragraphs = normalized
+      .split(/\n\s*\n/)
+      .map((paragraph) => paragraph.trim())
+      .filter(Boolean);
+
+    const chunks: string[] = [];
+    let current = '';
+
+    for (const paragraph of paragraphs) {
+      if (this.canAppend(current, paragraph, maxChars)) {
+        current = this.appendBlock(current, paragraph);
+        continue;
+      }
+
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+
+      if (paragraph.length <= maxChars) {
+        current = paragraph;
+        continue;
+      }
+
+      chunks.push(...this.splitLongParagraph(paragraph, maxChars));
+    }
+
+    if (current) {
+      chunks.push(current);
+    }
+
     return chunks;
+  }
+
+  private splitLongParagraph(paragraph: string, maxChars: number): string[] {
+    const sentences = paragraph
+      .match(/[^.!?]+[.!?]+|\S.+$/g)
+      ?.map((sentence) => sentence.trim())
+      .filter(Boolean) ?? [paragraph];
+
+    return this.packUnits(sentences, maxChars);
+  }
+
+  private packUnits(units: string[], maxChars: number): string[] {
+    const chunks: string[] = [];
+    let current = '';
+
+    for (const unit of units) {
+      if (unit.length > maxChars) {
+        if (current) {
+          chunks.push(current);
+          current = '';
+        }
+
+        chunks.push(...this.splitByWords(unit, maxChars));
+        continue;
+      }
+
+      if (this.canAppend(current, unit, maxChars)) {
+        current = this.appendBlock(current, unit);
+      } else {
+        if (current) chunks.push(current);
+        current = unit;
+      }
+    }
+
+    if (current) chunks.push(current);
+
+    return chunks;
+  }
+
+  private splitByWords(text: string, maxChars: number): string[] {
+    const chunks: string[] = [];
+    const words = text.split(/\s+/).filter(Boolean);
+    let current = '';
+
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+
+      if (candidate.length <= maxChars) {
+        current = candidate;
+        continue;
+      }
+
+      if (current) {
+        chunks.push(current);
+      }
+
+      current = word;
+    }
+
+    if (current) {
+      chunks.push(current);
+    }
+
+    return chunks;
+  }
+
+  private canAppend(current: string, next: string, maxChars: number): boolean {
+    if (!current) return true;
+    return `${current}\n\n${next}`.length <= maxChars;
+  }
+
+  private appendBlock(current: string, next: string): string {
+    return current ? `${current}\n\n${next}` : next;
   }
 }

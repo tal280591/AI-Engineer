@@ -2,12 +2,18 @@ import { Repository } from 'typeorm';
 
 import { AiService } from '../ai/ai.service';
 import { Chunk } from '../chunks/entities/chunk.entity';
+import { PlannerService } from '../workflows/planner.service';
 import { Job } from './entities/job.entity';
 import { JobSynthesisService } from './job-synthesis.service';
 
 describe('JobSynthesisService', () => {
   let jobRepo: { findOne: jest.Mock; save: jest.Mock };
   let aiService: { generate: jest.Mock };
+  let plannerService: {
+    markStepRunning: jest.Mock;
+    markStepDone: jest.Mock;
+    markStepFailed: jest.Mock;
+  };
   let service: JobSynthesisService;
 
   beforeEach(() => {
@@ -18,10 +24,16 @@ describe('JobSynthesisService', () => {
     aiService = {
       generate: jest.fn(),
     };
+    plannerService = {
+      markStepRunning: jest.fn(),
+      markStepDone: jest.fn(),
+      markStepFailed: jest.fn(),
+    };
 
     service = new JobSynthesisService(
       jobRepo as unknown as Repository<Job>,
       aiService as unknown as AiService,
+      plannerService as unknown as PlannerService,
     );
   });
 
@@ -106,7 +118,10 @@ describe('JobSynthesisService', () => {
 
   it('rejects synthesis when not all chunks are completed', async () => {
     const job = makeJob({
-      chunks: [makeChunk({ status: 'completed' }), makeChunk({ status: 'failed' })],
+      chunks: [
+        makeChunk({ status: 'completed' }),
+        makeChunk({ status: 'failed' }),
+      ],
     });
     jobRepo.findOne.mockResolvedValue(job);
 

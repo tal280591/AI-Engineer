@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { AiService } from '../ai/ai.service';
 import { Job } from '../jobs/entities/job.entity';
 import { JOB_SYNTHESIS_JOB_NAME } from '../jobs/job-synthesis.constants';
+import { PlannerService } from '../workflows/planner.service';
 import { ChunksService } from './chunks.service';
 import { Chunk } from './entities/chunk.entity';
 
@@ -29,6 +30,11 @@ describe('ChunksService', () => {
   let claimQueryBuilder: UpdateQueryBuilderMock;
   let updateQueryBuilders: UpdateQueryBuilderMock[];
   let aiService: { generate: jest.Mock };
+  let plannerService: {
+    markStepRunning: jest.Mock;
+    markStepDone: jest.Mock;
+    markStepFailed: jest.Mock;
+  };
   let service: ChunksService;
 
   beforeEach(() => {
@@ -57,12 +63,18 @@ describe('ChunksService', () => {
     aiService = {
       generate: jest.fn(),
     };
+    plannerService = {
+      markStepRunning: jest.fn(),
+      markStepDone: jest.fn(),
+      markStepFailed: jest.fn(),
+    };
 
     service = new ChunksService(
       jobRepo as unknown as Repository<Job>,
       chunkRepo as unknown as Repository<Chunk>,
       jobSynthesisQueue as unknown as Queue,
       aiService as unknown as AiService,
+      plannerService as unknown as PlannerService,
     );
   });
 

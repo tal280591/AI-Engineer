@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { AiService } from '../ai/ai.service';
 import { AIResponse } from '../ai/ai.interface';
 import { Chunk } from '../chunks/entities/chunk.entity';
+import { PlannerService } from '../workflows/planner.service';
 import { Job } from './entities/job.entity';
 
 const SYNTHESIS_MAX_TOKENS = 500;
@@ -24,6 +25,7 @@ export class JobSynthesisService {
   constructor(
     @InjectRepository(Job) private readonly jobRepo: Repository<Job>,
     private readonly aiService: AiService,
+    private readonly plannerService: PlannerService,
   ) {}
 
   /**
@@ -50,7 +52,7 @@ export class JobSynthesisService {
     }
 
     const chunks = this.sortChunks(job.chunks);
-    if (!this.areAllChunksCompleted(chunks)) {
+    if (!this.areAllChunksCompleted(job, chunks)) {
       throw new Error(`Job ${job.id} is not ready for final synthesis`);
     }
 
@@ -59,10 +61,28 @@ export class JobSynthesisService {
         job,
         'Final synthesis retry attempts exhausted',
       );
+      await this.plannerService.markStepFailed(
+        job.id,
+        'COMBINE_RESULTS',
+        this.jobRepo.manager,
+        'Final synthesis retry attempts exhausted',
+      );
+      await this.plannerService.markStepFailed(
+        job.id,
+        'FINALIZE',
+        this.jobRepo.manager,
+        'Final synthesis retry attempts exhausted',
+      );
       return this.jobRepo.save(job);
     }
 
     await this.markSynthesisRunning(job);
+    await this.plannerService.markStepRunning(
+      job.id,
+      'COMBINE_RESULTS',
+      this.jobRepo.manager,
+      { completedChunks: chunks.length },
+    );
 
     try {
       const response = await this.aiService.generate({
@@ -71,11 +91,40 @@ export class JobSynthesisService {
       });
 
       this.applySynthesisCompletedState(job, chunks, response);
+      await this.plannerService.markStepDone(
+        job.id,
+        'COMBINE_RESULTS',
+        this.jobRepo.manager,
+        { finalSummaryLength: response.content.length },
+      );
+      await this.plannerService.markStepRunning(
+        job.id,
+        'FINALIZE',
+        this.jobRepo.manager,
+      );
+      await this.plannerService.markStepDone(
+        job.id,
+        'FINALIZE',
+        this.jobRepo.manager,
+        { status: 'completed' },
+      );
       return this.jobRepo.save(job);
     } catch (error) {
       const message = this.toErrorMessage(error);
       if (job.synthesisAttempts >= job.synthesisMaxAttempts) {
         this.applySynthesisFailedState(job, message);
+        await this.plannerService.markStepFailed(
+          job.id,
+          'COMBINE_RESULTS',
+          this.jobRepo.manager,
+          message,
+        );
+        await this.plannerService.markStepFailed(
+          job.id,
+          'FINALIZE',
+          this.jobRepo.manager,
+          message,
+        );
       } else {
         this.applyRetryableSynthesisFailureState(job, message);
       }
@@ -102,7 +151,9 @@ export class JobSynthesisService {
     chunks: Chunk[],
     response: AIResponse,
   ): void {
-    const completedChunks = chunks.filter((chunk) => chunk.status === 'completed');
+    const completedChunks = chunks.filter(
+      (chunk) => chunk.status === 'completed',
+    );
     const chunkInputTokens = completedChunks.reduce(
       (total, chunk) => total + chunk.inputTokens,
       0,
@@ -113,6 +164,8 @@ export class JobSynthesisService {
     );
 
     job.status = 'completed';
+    job.totalChunks = chunks.length;
+    job.completedChunks = completedChunks.length;
     job.finalSummary = response.content;
     job.finalSummaryInputTokens = response.inputTokens;
     job.finalSummaryOutputTokens = response.outputTokens;
@@ -159,8 +212,16 @@ export class JobSynthesisService {
     ].join('\n');
   }
 
-  private areAllChunksCompleted(chunks: Chunk[]): boolean {
-    return chunks.length > 0 && chunks.every((chunk) => chunk.status === 'completed');
+  private areAllChunksCompleted(job: Job, chunks: Chunk[]): boolean {
+    const completedChunks = chunks.filter(
+      (chunk) => chunk.status === 'completed',
+    );
+
+    return (
+      job.totalChunks > 0 &&
+      chunks.length === job.totalChunks &&
+      completedChunks.length === job.totalChunks
+    );
   }
 
   private sortChunks(chunks: Chunk[]): Chunk[] {

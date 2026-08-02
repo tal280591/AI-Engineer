@@ -11,6 +11,7 @@ import { Idempotency } from './entities/idempotency.entity';
 import { JOB_SYNTHESIS_QUEUE_NAME } from './job-synthesis.constants';
 import { JobSynthesisProcessor } from './job-synthesis.processor';
 import { JobSynthesisService } from './job-synthesis.service';
+import { WorkflowsModule } from '../workflows/workflow.module';
 
 /**
  * Owns the public jobs API and job creation workflow.
@@ -28,6 +29,7 @@ import { JobSynthesisService } from './job-synthesis.service';
     BullModule.registerQueue({ name: 'analysis' }),
     BullModule.registerQueue({ name: JOB_SYNTHESIS_QUEUE_NAME }),
     AiModule,
+    WorkflowsModule,
   ],
   providers: [JobsService, JobSynthesisProcessor, JobSynthesisService],
   controllers: [JobsController],
