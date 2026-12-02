@@ -8,6 +8,8 @@ import { randomUUID } from 'crypto';
 import { Chunk } from '../chunks/entities/chunk.entity';
 import { Job } from './entities/job.entity';
 import { Idempotency } from './entities/idempotency.entity';
+import { OutboxService } from '../outbox/outbox.service';
+import { OutboxEventType } from '../outbox/outbox.types';
 import { PlannerService } from '../workflows/planner.service';
 
 const DEFAULT_CHUNK_MAX_ATTEMPTS = 3;
@@ -31,6 +33,7 @@ export class JobsService {
     @InjectQueue('analysis') private queue: Queue,
     @InjectRepository(Job) private jobRepo: Repository<Job>,
     private readonly plannerService: PlannerService,
+    private readonly outboxService: OutboxService,
   ) {}
 
   /**
@@ -142,11 +145,17 @@ export class JobsService {
           { totalChunks: chunks.length },
         );
 
+        // Persist publication intent atomically with the new job and chunks.
+        await this.outboxService.createEvent(manager, {
+          eventType: OutboxEventType.DISPATCH_CHUNKS,
+          payload: { jobId },
+        });
+
         return { jobId, reused: false, chunksToEnqueue };
       },
     );
 
-    // 4) Enqueue after commit, only if new
+    // 4) Temporary direct publication until the Outbox dispatcher takes over.
     if (!result.reused) {
       await this.enqueueChunkJobs(result.chunksToEnqueue);
     }
