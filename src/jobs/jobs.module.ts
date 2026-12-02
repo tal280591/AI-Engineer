@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
 
+import { OutboxModule } from '../outbox/outbox.module';
 import { AiModule } from '../ai/ai.module';
 import { Chunk } from '../chunks/entities/chunk.entity';
 import { JobsService } from './jobs.service';
@@ -30,6 +31,7 @@ import { WorkflowsModule } from '../workflows/workflow.module';
     BullModule.registerQueue({ name: JOB_SYNTHESIS_QUEUE_NAME }),
     AiModule,
     WorkflowsModule,
+    OutboxModule,
   ],
   providers: [JobsService, JobSynthesisProcessor, JobSynthesisService],
   controllers: [JobsController],
