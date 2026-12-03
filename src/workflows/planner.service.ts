@@ -2,16 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 
 import { Job } from '../jobs/entities/job.entity';
-import {
-  ExecutionPlan,
-  ExecutionStatus,
-} from './entities/execution-plan.entity';
+import { ExecutionPlan, ExecutionStatus } from './entities/execution-plan.entity';
 import { ExecutionStep } from './entities/execution-step.entity';
-import {
-  StepType,
-  WorkflowType,
-  WORKFLOW_DEFINITIONS,
-} from './workflow-registry';
+import { StepType, WorkflowType, WORKFLOW_DEFINITIONS } from './workflow-registry';
 
 @Injectable()
 export class PlannerService {
@@ -19,13 +12,9 @@ export class PlannerService {
    * Creates a persisted execution plan for a registered workflow.
    *
    * We save the plan and steps explicitly instead of relying on cascade,
-   * because this is orchestration state and we want predictable persistence.
+   * because this is orchestration state, and we want predictable persistence.
    */
-  async createPlan(
-    workflowType: WorkflowType,
-    job: Job,
-    manager: EntityManager,
-  ): Promise<ExecutionPlan> {
+  async createPlan(workflowType: WorkflowType, job: Job, manager: EntityManager): Promise<ExecutionPlan> {
     const stepTypes = WORKFLOW_DEFINITIONS[workflowType];
 
     const plan = manager.create(ExecutionPlan, {
@@ -68,12 +57,7 @@ export class PlannerService {
    * It does not decide whether the step is allowed to run yet.
    * A stricter state machine can be added later.
    */
-  async markStepRunning(
-    jobId: string,
-    stepType: StepType,
-    manager: EntityManager,
-    input?: unknown,
-  ): Promise<void> {
+  async markStepRunning(jobId: string, stepType: StepType, manager: EntityManager, input?: unknown): Promise<void> {
     await this.updateStep(jobId, stepType, manager, 'RUNNING', {
       input,
     });
@@ -82,12 +66,7 @@ export class PlannerService {
   /**
    * Marks a workflow step as done for a specific job.
    */
-  async markStepDone(
-    jobId: string,
-    stepType: StepType,
-    manager: EntityManager,
-    output?: unknown,
-  ): Promise<void> {
+  async markStepDone(jobId: string, stepType: StepType, manager: EntityManager, output?: unknown): Promise<void> {
     await this.updateStep(jobId, stepType, manager, 'DONE', {
       output,
     });
@@ -96,12 +75,7 @@ export class PlannerService {
   /**
    * Marks a workflow step as failed for a specific job.
    */
-  async markStepFailed(
-    jobId: string,
-    stepType: StepType,
-    manager: EntityManager,
-    error: unknown,
-  ): Promise<void> {
+  async markStepFailed(jobId: string, stepType: StepType, manager: EntityManager, error: unknown): Promise<void> {
     await this.updateStep(jobId, stepType, manager, 'FAILED', {
       error,
     });
@@ -190,10 +164,7 @@ export class PlannerService {
    * This keeps plan.status derived from durable step state instead of trusting
    * the last caller.
    */
-  private async refreshPlanStatus(
-    jobId: string,
-    manager: EntityManager,
-  ): Promise<void> {
+  private async refreshPlanStatus(jobId: string, manager: EntityManager): Promise<void> {
     const plan = await manager.findOne(ExecutionPlan, {
       where: { job: { id: jobId } },
       relations: ['steps', 'job'],

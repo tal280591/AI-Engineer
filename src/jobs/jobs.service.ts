@@ -46,114 +46,94 @@ export class JobsService {
    * - Guardrails: prevents duplicate POST /jobs requests from creating duplicate jobs
    *   and uses stable BullMQ chunk job IDs to avoid duplicate chunk queue items.
    */
-  async createJob(
-    text: string,
-    headers: { idempotencyKey?: string },
-  ): Promise<{ jobId: string; reused: boolean }> {
+  async createJob(text: string, headers: { idempotencyKey?: string }): Promise<{ jobId: string; reused: boolean }> {
     this.validateCreateJobInput(text);
     const key = headers.idempotencyKey?.trim();
     if (!key) {
       throw new BadRequestException('Idempotency-Key header is required');
     }
-    const result = await this.jobRepo.manager.transaction(
-      async (manager): Promise<CreateJobTransactionResult> => {
-        // 0) Fast path (nice-to-have)
-        const existing = await manager.findOne(Idempotency, {
-          where: { key },
-        });
-        if (existing) {
+    const result = await this.jobRepo.manager.transaction(async (manager): Promise<CreateJobTransactionResult> => {
+      // 0) Fast path (nice-to-have)
+      const existing = await manager.findOne(Idempotency, {
+        where: { key },
+      });
+      if (existing) {
+        return {
+          jobId: existing.resourceId,
+          reused: true,
+          chunksToEnqueue: [],
+        };
+      }
+
+      // 1) CLAIM the key first (race-safe, no error-code checking)
+      const jobId = randomUUID();
+
+      const insertRes = await manager
+        .createQueryBuilder()
+        .insert()
+        .into(Idempotency)
+        .values({ key, resourceId: jobId, resourceType: 'job' })
+        .orIgnore()
+        .execute();
+
+      // If ignored, someone else already claimed it -> return existing jobId
+      const inserted = (insertRes.identifiers?.length ?? 0) > 0;
+
+      if (!inserted) {
+        const again = await manager.findOne(Idempotency, { where: { key } });
+        if (again) {
           return {
-            jobId: existing.resourceId,
+            jobId: again.resourceId,
             reused: true,
             chunksToEnqueue: [],
           };
         }
 
-        // 1) CLAIM the key first (race-safe, no error-code checking)
-        const jobId = randomUUID();
+        // extremely rare edge: if DB behaved unexpectedly
+        throw new Error('IdempotencyKey claim failed unexpectedly');
+      }
 
-        const insertRes = await manager
-          .createQueryBuilder()
-          .insert()
-          .into(Idempotency)
-          .values({ key, resourceId: jobId, resourceType: 'job' })
-          .orIgnore()
-          .execute();
+      // 2) Create job using the pre-generated jobId
+      const job = manager.create(Job, { id: jobId, status: 'pending' });
+      await manager.save(job);
 
-        // If ignored, someone else already claimed it -> return existing jobId
-        const inserted = (insertRes.identifiers?.length ?? 0) > 0;
+      //create plan per workflow type
+      await this.plannerService.createPlan('DOCUMENT_ANALYSIS', job, manager);
+      await this.plannerService.markStepDone(jobId, 'VALIDATE_INPUT', manager, { textLength: text.length });
 
-        if (!inserted) {
-          const again = await manager.findOne(Idempotency, { where: { key } });
-          if (again) {
-            return {
-              jobId: again.resourceId,
-              reused: true,
-              chunksToEnqueue: [],
-            };
-          }
+      // 3) Create chunks
+      const chunks = this.chunkText(text, 1500);
+      await this.plannerService.markStepRunning(jobId, 'PREPARE_UNITS', manager, { chunkSize: 100, textLength: text.length });
 
-          // extremely rare edge: if DB behaved unexpectedly
-          throw new Error('IdempotencyKey claim failed unexpectedly');
-        }
-
-        // 2) Create job using the pre-generated jobId
-        const job = manager.create(Job, { id: jobId, status: 'pending' });
-        await manager.save(job);
-
-        //create plan per workflow type
-        await this.plannerService.createPlan('DOCUMENT_ANALYSIS', job, manager);
-        await this.plannerService.markStepDone(
-          jobId,
-          'VALIDATE_INPUT',
-          manager,
-          { textLength: text.length },
-        );
-
-        // 3) Create chunks
-        const chunks = this.chunkText(text, 1500);
-        await this.plannerService.markStepRunning(
-          jobId,
-          'PREPARE_UNITS',
-          manager,
-          { chunkSize: 100, textLength: text.length },
-        );
-
-        const chunksToEnqueue: CreatedChunkJob[] = [];
-        for (let i = 0; i < chunks.length; i++) {
-          const chunk = manager.create(Chunk, {
-            job,
-            index: i,
-            content: chunks[i],
-            status: 'pending',
-            maxAttempts: DEFAULT_CHUNK_MAX_ATTEMPTS,
-          });
-          const savedChunk = await manager.save(chunk);
-          chunksToEnqueue.push({
-            chunkId: savedChunk.id,
-            jobId,
-            maxAttempts: savedChunk.maxAttempts,
-          });
-        }
-
-        job.totalChunks = chunks.length;
-        await manager.save(job);
-        await this.plannerService.markStepDone(
-          jobId,
-          'PREPARE_UNITS',
-          manager,
-          { totalChunks: chunks.length },
-        );
-
-        // Persist publication intent atomically with the new job and chunks.
-        await this.outboxService.createEvent(manager, {
-          eventType: OutboxEventType.DISPATCH_CHUNKS,
-          payload: { jobId },
+      const chunksToEnqueue: CreatedChunkJob[] = [];
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = manager.create(Chunk, {
+          job,
+          index: i,
+          content: chunks[i],
+          status: 'pending',
+          maxAttempts: DEFAULT_CHUNK_MAX_ATTEMPTS,
         });
+        const savedChunk = await manager.save(chunk);
+        chunksToEnqueue.push({
+          chunkId: savedChunk.id,
+          jobId,
+          maxAttempts: savedChunk.maxAttempts,
+        });
+      }
 
-        return { jobId, reused: false, chunksToEnqueue };
-      },
-    );
+      job.totalChunks = chunks.length;
+      await manager.save(job);
+      await this.plannerService.markStepDone(jobId, 'PREPARE_UNITS', manager, { totalChunks: chunks.length });
+
+      // Persist publication intent atomically with the new job and chunks.
+      await this.outboxService.createEvent(manager, {
+        eventType: OutboxEventType.DISPATCH_CHUNKS,
+        payload: { jobId },
+      });
+
+      return { jobId, reused: false, chunksToEnqueue };
+    });
 
     // 4) Temporary direct publication until the Outbox dispatcher takes over.
     if (!result.reused) {

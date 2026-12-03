@@ -1,10 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job as BullJob } from 'bullmq';
 
-import {
-  JOB_SYNTHESIS_JOB_NAME,
-  JOB_SYNTHESIS_QUEUE_NAME,
-} from './job-synthesis.constants';
+import { JOB_SYNTHESIS_JOB_NAME, JOB_SYNTHESIS_QUEUE_NAME } from './job-synthesis.constants';
 import { JobSynthesisService } from './job-synthesis.service';
 
 interface JobSynthesisData {

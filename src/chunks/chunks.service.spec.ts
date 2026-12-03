@@ -56,9 +56,7 @@ describe('ChunksService', () => {
       find: jest.fn(),
       findOne: jest.fn(),
       save: jest.fn((chunk: Chunk) => chunk),
-      createQueryBuilder: jest.fn(
-        () => updateQueryBuilders.shift() ?? claimQueryBuilder,
-      ),
+      createQueryBuilder: jest.fn(() => updateQueryBuilders.shift() ?? claimQueryBuilder),
     };
     aiService = {
       generate: jest.fn(),
@@ -103,25 +101,21 @@ describe('ChunksService', () => {
 
     expect(staleRecoveryQueryBuilder.set).toHaveBeenCalledWith({
       status: 'failed',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       failedAt: expect.any(Date),
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       lastError: expect.stringContaining('reset for retry'),
     });
-    expect(staleRecoveryQueryBuilder.where).toHaveBeenCalledWith(
-      'id = :chunkId',
-      { chunkId: chunk.id },
-    );
-    expect(staleRecoveryQueryBuilder.andWhere).toHaveBeenCalledWith(
-      'status = :status',
-      { status: 'running' },
-    );
-    expect(staleRecoveryQueryBuilder.andWhere).toHaveBeenCalledWith(
-      '("startedAt" < :staleBefore OR "startedAt" IS NULL)',
-      { staleBefore: expect.any(Date) },
-    );
+    expect(staleRecoveryQueryBuilder.where).toHaveBeenCalledWith('id = :chunkId', { chunkId: chunk.id });
+    expect(staleRecoveryQueryBuilder.andWhere).toHaveBeenCalledWith('status = :status', { status: 'running' });
+    expect(staleRecoveryQueryBuilder.andWhere).toHaveBeenCalledWith('("startedAt" < :staleBefore OR "startedAt" IS NULL)', {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      staleBefore: expect.any(Date),
+    });
     expect(staleRecoveryQueryBuilder.execute).toHaveBeenCalledTimes(1);
-    expect(
-      staleRecoveryQueryBuilder.execute.mock.invocationCallOrder[0],
-    ).toBeLessThan(claimQueryBuilder.execute.mock.invocationCallOrder[0]);
+    expect(staleRecoveryQueryBuilder.execute.mock.invocationCallOrder[0]).toBeLessThan(
+      claimQueryBuilder.execute.mock.invocationCallOrder[0],
+    );
   });
 
   it('claims pending chunks atomically before calling the AI provider', async () => {
@@ -137,7 +131,9 @@ describe('ChunksService', () => {
 
     expect(claimQueryBuilder.set).toHaveBeenCalledWith({
       status: 'running',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       attempts: expect.any(Function),
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       startedAt: expect.any(Date),
       failedAt: null,
       lastError: null,
@@ -145,13 +141,8 @@ describe('ChunksService', () => {
     expect(claimQueryBuilder.where).toHaveBeenCalledWith('id = :chunkId', {
       chunkId: chunk.id,
     });
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith(
-      'status IN (:...statuses)',
-      { statuses: ['pending', 'failed'] },
-    );
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith(
-      'attempts < "maxAttempts"',
-    );
+    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('status IN (:...statuses)', { statuses: ['pending', 'failed'] });
+    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('attempts < "maxAttempts"');
     expect(claimQueryBuilder.returning).toHaveBeenCalledWith('*');
     expect(aiService.generate).toHaveBeenCalledTimes(1);
   });
@@ -209,9 +200,7 @@ describe('ChunksService', () => {
     mockClaimedChunk(chunk);
     aiService.generate.mockRejectedValue(new Error('provider unavailable'));
 
-    await expect(service.processQueuedChunk(chunk.id)).rejects.toThrow(
-      'provider unavailable',
-    );
+    await expect(service.processQueuedChunk(chunk.id)).rejects.toThrow('provider unavailable');
 
     expect(chunk.status).toBe('failed');
     expect(chunk.attempts).toBe(1);

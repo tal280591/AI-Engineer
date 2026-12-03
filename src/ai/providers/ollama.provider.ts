@@ -20,8 +20,7 @@ interface OllamaGenerateResponse {
  */
 @Injectable()
 export class OllamaProvider implements AIProvider {
-  private readonly baseUrl =
-    process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+  private readonly baseUrl = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
 
   private readonly model = process.env.OLLAMA_MODEL ?? 'llama3.1:8b';
 
@@ -40,9 +39,7 @@ export class OllamaProvider implements AIProvider {
     });
 
     if (!response.ok) {
-      throw new Error(
-        `Ollama request failed with ${response.status}: ${await response.text()}`,
-      );
+      throw new Error(`Ollama request failed with ${response.status}: ${await response.text()}`);
     }
 
     const data = (await response.json()) as OllamaGenerateResponse;

@@ -10,10 +10,7 @@ export class OutboxService {
   /**
    * The caller owns the transaction boundary. Never publish to the broker here.
    */
-  async createEvent(
-    manager: EntityManager,
-    input: CreateOutboxEvent,
-  ): Promise<OutboxEvent> {
+  async createEvent(manager: EntityManager, input: CreateOutboxEvent): Promise<OutboxEvent> {
     if (!manager.queryRunner?.isTransactionActive) {
       throw new Error('Outbox creation requires an active caller transaction');
     }
@@ -45,11 +42,7 @@ export class OutboxService {
    * Acquire a batch in a short transaction. Broker calls happen after commit.
    * An attempt counts a committed claim, not an external invocation.
    */
-  async claimEvents(
-    dispatcherId: string,
-    batchSize: number,
-    leaseDurationMs: number,
-  ): Promise<OutboxEvent[]> {
+  async claimEvents(dispatcherId: string, batchSize: number, leaseDurationMs: number): Promise<OutboxEvent[]> {
     if (typeof dispatcherId !== 'string' || !dispatcherId.trim()) {
       throw new Error('dispatcherId is required');
     }
@@ -65,7 +58,7 @@ export class OutboxService {
       if (!events.length) return [];
 
       // Use the database clock rather than potentially skewed dispatcher clocks.
-      const [{ now }] = await manager.query('SELECT clock_timestamp() AS now');
+      const [{ now }]: { now: Date }[] = await manager.query('SELECT clock_timestamp() AS now');
       const claimedAt = new Date(now);
       const leaseExpiresAt = new Date(claimedAt.getTime() + leaseDurationMs);
 
@@ -87,23 +80,18 @@ export class OutboxService {
     });
   }
 
-  private async findEligibleEvents(
-    manager: EntityManager,
-    batchSize: number,
-  ): Promise<OutboxEvent[]> {
+  private async findEligibleEvents(manager: EntityManager, batchSize: number): Promise<OutboxEvent[]> {
     return manager
       .getRepository(OutboxEvent)
       .createQueryBuilder('event')
       .where('event.attempts < event.maxAttempts')
       .andWhere(
         new Brackets((qb) => {
-          qb.where(
-            'event.status = :pending AND (event.nextAttemptAt IS NULL OR event.nextAttemptAt <= statement_timestamp())',
-            { pending: OutboxStatus.PENDING },
-          ).orWhere(
-            'event.status = :processing AND event.leaseExpiresAt <= statement_timestamp()',
-            { processing: OutboxStatus.PROCESSING },
-          );
+          qb.where('event.status = :pending AND (event.nextAttemptAt IS NULL OR event.nextAttemptAt <= statement_timestamp())', {
+            pending: OutboxStatus.PENDING,
+          }).orWhere('event.status = :processing AND event.leaseExpiresAt <= statement_timestamp()', {
+            processing: OutboxStatus.PROCESSING,
+          });
         }),
       )
       .orderBy('event.createdAt', 'ASC')
@@ -114,10 +102,7 @@ export class OutboxService {
       .getMany();
   }
 
-  private async failExhaustedEvents(
-    manager: EntityManager,
-    batchSize: number,
-  ): Promise<void> {
+  private async failExhaustedEvents(manager: EntityManager, batchSize: number): Promise<void> {
     // Bound cleanup work and skip rows owned by another claim transaction.
     const events = await manager
       .getRepository(OutboxEvent)

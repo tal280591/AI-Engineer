@@ -6,10 +6,7 @@ export class JobsController {
   constructor(private readonly jobsService: JobsService) {}
 
   @Post()
-  async create(
-    @Body('text') text: string,
-    @Headers('idempotency-key') idemKey: string,
-  ) {
+  async create(@Body('text') text: string, @Headers('idempotency-key') idemKey: string) {
     return this.jobsService.createJob(text, { idempotencyKey: idemKey });
   }
 

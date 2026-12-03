@@ -1,10 +1,4 @@
-import {
-  Column,
-  Entity,
-  Index,
-  PrimaryGeneratedColumn,
-  CreateDateColumn,
-} from 'typeorm';
+import { Column, Entity, Index, PrimaryGeneratedColumn, CreateDateColumn } from 'typeorm';
 
 @Entity()
 @Index(['key', 'resourceType'], { unique: true })

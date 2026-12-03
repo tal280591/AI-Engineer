@@ -61,6 +61,7 @@ describe('JobSynthesisService', () => {
     const result = await service.processQueuedJobSynthesis(job.id);
 
     expect(aiService.generate).toHaveBeenCalledWith({
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       prompt: expect.stringContaining('first chunk summary'),
       maxTokens: 500,
     });
@@ -90,9 +91,7 @@ describe('JobSynthesisService', () => {
     jobRepo.findOne.mockResolvedValue(job);
     aiService.generate.mockRejectedValue(new Error('provider unavailable'));
 
-    await expect(service.processQueuedJobSynthesis(job.id)).rejects.toThrow(
-      'provider unavailable',
-    );
+    await expect(service.processQueuedJobSynthesis(job.id)).rejects.toThrow('provider unavailable');
 
     expect(job.status).toBe('synthesizing');
     expect(job.synthesisAttempts).toBe(1);
@@ -105,9 +104,7 @@ describe('JobSynthesisService', () => {
     jobRepo.findOne.mockResolvedValue(job);
     aiService.generate.mockRejectedValue(new Error('provider unavailable'));
 
-    await expect(service.processQueuedJobSynthesis(job.id)).rejects.toThrow(
-      'provider unavailable',
-    );
+    await expect(service.processQueuedJobSynthesis(job.id)).rejects.toThrow('provider unavailable');
 
     expect(job.status).toBe('failed');
     expect(job.synthesisAttempts).toBe(3);
@@ -118,16 +115,11 @@ describe('JobSynthesisService', () => {
 
   it('rejects synthesis when not all chunks are completed', async () => {
     const job = makeJob({
-      chunks: [
-        makeChunk({ status: 'completed' }),
-        makeChunk({ status: 'failed' }),
-      ],
+      chunks: [makeChunk({ status: 'completed' }), makeChunk({ status: 'failed' })],
     });
     jobRepo.findOne.mockResolvedValue(job);
 
-    await expect(service.processQueuedJobSynthesis(job.id)).rejects.toThrow(
-      'not ready for final synthesis',
-    );
+    await expect(service.processQueuedJobSynthesis(job.id)).rejects.toThrow('not ready for final synthesis');
 
     expect(aiService.generate).not.toHaveBeenCalled();
   });

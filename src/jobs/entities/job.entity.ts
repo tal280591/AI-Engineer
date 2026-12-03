@@ -2,12 +2,7 @@ import { Column, Entity, OneToMany, OneToOne, PrimaryColumn } from 'typeorm';
 import { Chunk } from '../../chunks/entities/chunk.entity';
 import { ExecutionPlan } from '../../workflows/entities/execution-plan.entity';
 
-export type JobStatus =
-  | 'pending'
-  | 'running'
-  | 'synthesizing'
-  | 'completed'
-  | 'failed';
+export type JobStatus = 'pending' | 'running' | 'synthesizing' | 'completed' | 'failed';
 
 @Entity()
 export class Job {

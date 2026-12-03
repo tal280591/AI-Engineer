@@ -21,23 +21,11 @@ function clamp(n: number, min: number, max: number) {
  */
 @Injectable()
 export class MockProvider implements AIProvider {
-  private readonly latencyMs = clamp(
-    Number(process.env.MOCK_AI_LATENCY_MS ?? 200),
-    0,
-    30_000,
-  );
+  private readonly latencyMs = clamp(Number(process.env.MOCK_AI_LATENCY_MS ?? 200), 0, 30_000);
 
-  private readonly errorRate = clamp(
-    Number(process.env.MOCK_AI_ERROR_RATE ?? 0),
-    0,
-    1,
-  );
+  private readonly errorRate = clamp(Number(process.env.MOCK_AI_ERROR_RATE ?? 0), 0, 1);
 
-  private readonly maxOutputChars = clamp(
-    Number(process.env.MOCK_AI_MAX_OUTPUT_CHARS ?? 800),
-    50,
-    20_000,
-  );
+  private readonly maxOutputChars = clamp(Number(process.env.MOCK_AI_MAX_OUTPUT_CHARS ?? 800), 50, 20_000);
 
   async generate(request: AIRequest): Promise<AIResponse> {
     // Simulate network / model latency
@@ -45,19 +33,12 @@ export class MockProvider implements AIProvider {
 
     // Simulate intermittent provider failure
     if (Math.random() < this.errorRate) {
-      throw new AIProviderError(
-        'OVERLOADED',
-        'MockProvider: simulated transient error',
-      );
+      throw new AIProviderError('OVERLOADED', 'MockProvider: simulated transient error');
     }
 
     // A super rough token estimate. Good enough for practicing budgeting.
     const inputTokens = this.estimateTokens(request.prompt);
-    const outputTokens = clamp(
-      Math.round(request.maxTokens * 0.15),
-      5,
-      request.maxTokens,
-    );
+    const outputTokens = clamp(Math.round(request.maxTokens * 0.15), 5, request.maxTokens);
 
     // Make deterministic-ish output so reruns are stable (important for idempotency testing)
     const content = this.buildMockSummary(request.prompt, this.maxOutputChars);

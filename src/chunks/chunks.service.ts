@@ -7,18 +7,13 @@ import { IsNull, LessThan, Repository } from 'typeorm';
 import { AiService } from '../ai/ai.service';
 import { AIResponse } from '../ai/ai.interface';
 import { Job } from '../jobs/entities/job.entity';
-import {
-  DEFAULT_JOB_SYNTHESIS_MAX_ATTEMPTS,
-  JOB_SYNTHESIS_JOB_NAME,
-  JOB_SYNTHESIS_QUEUE_NAME,
-} from '../jobs/job-synthesis.constants';
+import { DEFAULT_JOB_SYNTHESIS_MAX_ATTEMPTS, JOB_SYNTHESIS_JOB_NAME, JOB_SYNTHESIS_QUEUE_NAME } from '../jobs/job-synthesis.constants';
 import { PlannerService } from '../workflows/planner.service';
 import { Chunk } from './entities/chunk.entity';
 
 const STALE_RUNNING_MS = 10 * 60 * 1000;
 const RECOVER_RUNNING_ON_JOB_START_MS = 0;
-const RETRYABLE_FAILURE_MESSAGE =
-  'Job has retryable failed chunks; waiting for BullMQ retry';
+const RETRYABLE_FAILURE_MESSAGE = 'Job has retryable failed chunks; waiting for BullMQ retry';
 const EXHAUSTED_FAILURE_MESSAGE = 'One or more chunks exhausted retry attempts';
 
 interface FinalizedJobState {
@@ -130,10 +125,7 @@ export class ChunksService {
    * - State Machine: moves stale running -> failed.
    * - Guardrails: prevents chunks from being stuck in running forever.
    */
-  async resetStaleRunningChunks(
-    jobId: string,
-    staleAfterMs = STALE_RUNNING_MS,
-  ): Promise<number> {
+  async resetStaleRunningChunks(jobId: string, staleAfterMs = STALE_RUNNING_MS): Promise<number> {
     const staleBefore = new Date(Date.now() - staleAfterMs);
     const staleChunks = await this.chunkRepo.find({
       where: [
@@ -182,10 +174,7 @@ export class ChunksService {
       order: { index: 'ASC' },
     });
 
-    return chunks.filter(
-      (chunk) =>
-        chunk.status === 'pending' || chunk.attempts < chunk.maxAttempts,
-    );
+    return chunks.filter((chunk) => chunk.status === 'pending' || chunk.attempts < chunk.maxAttempts);
   }
 
   /**
@@ -208,12 +197,7 @@ export class ChunksService {
     }
 
     const claimedChunk = await this.ensureChunkJob(chunk);
-    await this.plannerService.markStepRunning(
-      claimedChunk.job.id,
-      'PROCESS_UNITS',
-      this.jobRepo.manager,
-      { chunkId: claimedChunk.id },
-    );
+    await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
 
     try {
       const response = await this.aiService.generate({
@@ -247,54 +231,24 @@ export class ChunksService {
     }
 
     const chunks = [...job.chunks].sort((a, b) => a.index - b.index);
-    const completedChunks = chunks.filter(
-      (chunk) => chunk.status === 'completed',
-    );
+    const completedChunks = chunks.filter((chunk) => chunk.status === 'completed');
     const failedChunks = chunks.filter((chunk) => chunk.status === 'failed');
-    const hasRetryableFailures = failedChunks.some(
-      (chunk) => chunk.attempts < chunk.maxAttempts,
-    );
-    const hasExhaustedFailures = failedChunks.some(
-      (chunk) => chunk.attempts >= chunk.maxAttempts,
-    );
+    const hasRetryableFailures = failedChunks.some((chunk) => chunk.attempts < chunk.maxAttempts);
+    const hasExhaustedFailures = failedChunks.some((chunk) => chunk.attempts >= chunk.maxAttempts);
 
     job.totalChunks = chunks.length;
     job.completedChunks = completedChunks.length;
-    job.totalInputTokens = completedChunks.reduce(
-      (total, chunk) => total + chunk.inputTokens,
-      0,
-    );
-    job.totalOutputTokens = completedChunks.reduce(
-      (total, chunk) => total + chunk.outputTokens,
-      0,
-    );
-    const allChunksCompleted =
-      job.totalChunks > 0 &&
-      chunks.length === job.totalChunks &&
-      completedChunks.length === job.totalChunks;
+    job.totalInputTokens = completedChunks.reduce((total, chunk) => total + chunk.inputTokens, 0);
+    job.totalOutputTokens = completedChunks.reduce((total, chunk) => total + chunk.outputTokens, 0);
+    const allChunksCompleted = job.totalChunks > 0 && chunks.length === job.totalChunks && completedChunks.length === job.totalChunks;
 
     if (allChunksCompleted) {
-      await this.plannerService.markStepDone(
-        jobId,
-        'PROCESS_UNITS',
-        this.jobRepo.manager,
-        { completedChunks: completedChunks.length },
-      );
+      await this.plannerService.markStepDone(jobId, 'PROCESS_UNITS', this.jobRepo.manager, { completedChunks: completedChunks.length });
       await this.applySynthesizingJobState(job);
     } else if (hasExhaustedFailures) {
-      await this.plannerService.markStepFailed(
-        jobId,
-        'PROCESS_UNITS',
-        this.jobRepo.manager,
-        EXHAUSTED_FAILURE_MESSAGE,
-      );
+      await this.plannerService.markStepFailed(jobId, 'PROCESS_UNITS', this.jobRepo.manager, EXHAUSTED_FAILURE_MESSAGE);
       this.applyFailedJobState(job, EXHAUSTED_FAILURE_MESSAGE);
-      await this.plannerService.markStepFailed(
-        jobId,
-        'FINALIZE',
-        this.jobRepo.manager,
-        EXHAUSTED_FAILURE_MESSAGE,
-      );
+      await this.plannerService.markStepFailed(jobId, 'FINALIZE', this.jobRepo.manager, EXHAUSTED_FAILURE_MESSAGE);
     } else {
       job.status = 'running';
       job.completedAt = null;
@@ -316,10 +270,7 @@ export class ChunksService {
    * - Guardrails: fresh running chunks are left alone, so active workers are not
    *   interrupted by duplicate deliveries.
    */
-  private async recoverStaleRunningChunk(
-    chunkId: string,
-    staleAfterMs = STALE_RUNNING_MS,
-  ): Promise<void> {
+  private async recoverStaleRunningChunk(chunkId: string, staleAfterMs = STALE_RUNNING_MS): Promise<void> {
     const staleBefore = new Date(Date.now() - staleAfterMs);
 
     await this.chunkRepo
@@ -348,9 +299,7 @@ export class ChunksService {
    * - Guardrails: if another worker already changed the row, RETURNING yields
    *   no chunk and the caller must not process provider work.
    */
-  private async claimChunkForProcessing(
-    chunkId: string,
-  ): Promise<Chunk | null> {
+  private async claimChunkForProcessing(chunkId: string): Promise<Chunk | null> {
     const result = await this.chunkRepo
       .createQueryBuilder()
       .update(Chunk)
@@ -431,10 +380,7 @@ export class ChunksService {
     return this.jobRepo.save(job);
   }
 
-  private async markChunkCompleted(
-    chunk: Chunk,
-    response: AIResponse,
-  ): Promise<Chunk> {
+  private async markChunkCompleted(chunk: Chunk, response: AIResponse): Promise<Chunk> {
     chunk.summary = response.content;
     chunk.inputTokens = response.inputTokens;
     chunk.outputTokens = response.outputTokens;
@@ -455,10 +401,7 @@ export class ChunksService {
   private async applySynthesizingJobState(job: Job): Promise<void> {
     if (job.status === 'completed' && job.finalSummary) return;
 
-    if (
-      job.status === 'failed' &&
-      job.synthesisAttempts >= job.synthesisMaxAttempts
-    ) {
+    if (job.status === 'failed' && job.synthesisAttempts >= job.synthesisMaxAttempts) {
       return;
     }
 
@@ -472,10 +415,7 @@ export class ChunksService {
     await this.enqueueJobSynthesis(job.id, job.synthesisMaxAttempts);
   }
 
-  private async enqueueJobSynthesis(
-    jobId: string,
-    maxAttempts: number,
-  ): Promise<void> {
+  private async enqueueJobSynthesis(jobId: string, maxAttempts: number): Promise<void> {
     await this.jobSynthesisQueue.add(
       JOB_SYNTHESIS_JOB_NAME,
       { jobId },
