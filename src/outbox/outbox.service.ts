@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { Brackets, DataSource, EntityManager } from 'typeorm';
+import { Brackets, DataSource, EntityManager, UpdateResult } from 'typeorm';
 import { OutboxEvent } from './entities/outbox-event.entity';
-import { CreateOutboxEvent, FailureType, OutboxEventType, OutboxStatus } from './outbox.types';
+import { CreateOutboxEvent, FailureType, OutboxEventType, OutboxFailure, OutboxOwnership, OutboxStatus, OutboxTransitionResult } from './outbox.types';
 
 @Injectable()
 export class OutboxService {
@@ -78,6 +78,82 @@ export class OutboxService {
 
       return manager.save(OutboxEvent, events);
     });
+  }
+
+  /**
+   * Record a confirmed broker acknowledgement under the current claim.
+   * Database exceptions propagate; a rejected transition is not a DB failure.
+   */
+  async markPublished(ownership: OutboxOwnership): Promise<OutboxTransitionResult> {
+    const result = await this.ownedEventUpdate(ownership)
+      .set({
+        status: OutboxStatus.PUBLISHED,
+        publishedAt: () => 'clock_timestamp()',
+        claimedBy: null,
+        claimedAt: null,
+        leaseExpiresAt: null,
+        nextAttemptAt: null,
+        failureType: null,
+        lastError: null,
+      })
+      .execute();
+
+    return this.transitionResult(result);
+  }
+
+  /**
+   * Persist a publication failure and determine retry eligibility using
+   * the current database counters, not a snapshot from the claim.
+   */
+  async markFailed(ownership: OutboxOwnership, failure: OutboxFailure): Promise<OutboxTransitionResult> {
+    if (!Object.values(FailureType).includes(failure.failureType)) {
+      throw new Error('Unsupported outbox failure type');
+    }
+
+    const terminal = '(:permanentFailure OR "attempts" >= "maxAttempts")';
+    // Equal jitter: [half of capped exponential delay, full delay).
+    // Bound the exponent before evaluating power to avoid overflow.
+    const delay = 'LEAST(:maxDelayMs, :baseDelayMs * power(2.0, LEAST(GREATEST("attempts" - 1, 0), 30)))';
+
+    const result = await this.ownedEventUpdate(ownership)
+      .set({
+        status: () =>
+          `CASE WHEN ${terminal} THEN CAST(:failed AS "outbox_event_status_enum")
+            ELSE CAST(:pending AS "outbox_event_status_enum") END`,
+        nextAttemptAt: () =>
+          `CASE WHEN ${terminal} THEN NULL
+            ELSE clock_timestamp() + (${delay} * (0.5 + random() * 0.5)) * interval '1 millisecond' END`,
+        failureType: failure.failureType,
+        lastError: failure.lastError,
+        claimedBy: null,
+        claimedAt: null,
+        leaseExpiresAt: null,
+      })
+      .setParameters({
+        permanentFailure: failure.failureType === FailureType.PERMANENT,
+        failed: OutboxStatus.FAILED,
+        pending: OutboxStatus.PENDING,
+        baseDelayMs: 10000,
+        maxDelayMs: 60000,
+      })
+      .execute();
+
+    return this.transitionResult(result);
+  }
+
+  private ownedEventUpdate(ownership: OutboxOwnership) {
+    return this.dataSource
+      .createQueryBuilder()
+      .update(OutboxEvent)
+      .where('"id" = :eventId', { eventId: ownership.eventId })
+      .andWhere('"status" = :processing', { processing: OutboxStatus.PROCESSING })
+      .andWhere('"claimedBy" = :dispatcherId', { dispatcherId: ownership.dispatcherId })
+      .andWhere('"claimVersion" = :claimVersion', { claimVersion: ownership.claimVersion })
+      .andWhere('"leaseExpiresAt" > clock_timestamp()');
+  }
+
+  private transitionResult(result: UpdateResult): OutboxTransitionResult {
+    return { outcome: result.affected === 1 ? 'APPLIED' : 'REJECTED' };
   }
 
   private async findEligibleEvents(manager: EntityManager, batchSize: number): Promise<OutboxEvent[]> {
