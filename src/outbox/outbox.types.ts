@@ -30,3 +30,18 @@ export type CreateOutboxEvent = {
     maxAttempts?: number;
   };
 }[OutboxEventType];
+
+export interface OutboxOwnership {
+  eventId: string;
+  dispatcherId: string;
+  claimVersion: number;
+}
+
+export interface OutboxFailure {
+  failureType: FailureType;
+  lastError: string;
+}
+
+export type OutboxTransitionResult =
+  | { outcome: 'APPLIED' }
+  | { outcome: 'REJECTED' };
