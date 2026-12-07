@@ -50,7 +50,7 @@ export class OutboxService {
    * Acquire a batch in a short transaction. Broker calls happen after commit.
    * An attempt counts a committed claim, not an external invocation.
    */
-  async claimEvents(dispatcherId: string, batchSize: number, leaseDurationMs: number): Promise<OutboxEvent[]> {
+  async claimEvents(dispatcherId: string, batchSize: number, leaseDurationMs: number, eventTypes: readonly OutboxEventType[]): Promise<OutboxEvent[]> {
     if (typeof dispatcherId !== 'string' || !dispatcherId.trim()) {
       throw new Error('dispatcherId is required');
     }
@@ -60,9 +60,13 @@ export class OutboxService {
       }
     }
 
+    if (!Array.isArray(eventTypes) || !eventTypes.length || eventTypes.some((type) => !Object.values(OutboxEventType).includes(type))) {
+      throw new Error('eventTypes must contain supported outbox event types');
+    }
+
     return this.dataSource.transaction(async (manager) => {
-      await this.failExhaustedEvents(manager, batchSize);
-      const events = await this.findEligibleEvents(manager, batchSize);
+      await this.failExhaustedEvents(manager, batchSize, eventTypes);
+      const events = await this.findEligibleEvents(manager, batchSize, eventTypes);
       if (!events.length) return [];
 
       // Use the database clock rather than potentially skewed dispatcher clocks.
@@ -164,11 +168,12 @@ export class OutboxService {
     return { outcome: result.affected === 1 ? 'APPLIED' : 'REJECTED' };
   }
 
-  private async findEligibleEvents(manager: EntityManager, batchSize: number): Promise<OutboxEvent[]> {
+  private async findEligibleEvents(manager: EntityManager, batchSize: number, eventTypes: readonly OutboxEventType[]): Promise<OutboxEvent[]> {
     return manager
       .getRepository(OutboxEvent)
       .createQueryBuilder('event')
       .where('event.attempts < event.maxAttempts')
+      .andWhere('event.eventType IN (:...eventTypes)', { eventTypes })
       .andWhere(
         new Brackets((qb) => {
           qb.where('event.status = :pending AND (event.nextAttemptAt IS NULL OR event.nextAttemptAt <= statement_timestamp())', {
@@ -186,7 +191,7 @@ export class OutboxService {
       .getMany();
   }
 
-  private async failExhaustedEvents(manager: EntityManager, batchSize: number): Promise<void> {
+  private async failExhaustedEvents(manager: EntityManager, batchSize: number, eventTypes: readonly OutboxEventType[]): Promise<void> {
     // Bound cleanup work and skip rows owned by another claim transaction.
     const events = await manager
       .getRepository(OutboxEvent)
@@ -194,6 +199,7 @@ export class OutboxService {
       .where('event.status = :processing', {
         processing: OutboxStatus.PROCESSING,
       })
+      .andWhere('event.eventType IN (:...eventTypes)', { eventTypes })
       .andWhere('event.leaseExpiresAt <= statement_timestamp()')
       .andWhere('event.attempts >= event.maxAttempts')
       .orderBy('event.leaseExpiresAt', 'ASC')
