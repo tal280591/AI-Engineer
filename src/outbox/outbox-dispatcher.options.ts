@@ -2,7 +2,7 @@ import { OutboxEventType } from './outbox.types';
 
 export interface OutboxDispatcherOptions {
   enabled: boolean;
-  eventTypes: OutboxEventType[];
+  eventType: OutboxEventType;
   maxConcurrency: number;
   pollIntervalMs: number;
   maxPollIntervalMs: number;
@@ -15,14 +15,9 @@ export const OUTBOX_DISPATCHER_OPTIONS = Symbol('OUTBOX_DISPATCHER_OPTIONS');
 
 export function validateDispatcherOptions(options: OutboxDispatcherOptions): OutboxDispatcherOptions {
   if (typeof options.enabled !== 'boolean') throw new Error('enabled must be a boolean');
-  if (
-    !Array.isArray(options.eventTypes) ||
-    !options.eventTypes.length ||
-    options.eventTypes.some((type) => !Object.values(OutboxEventType).includes(type))
-  ) {
-    throw new Error('eventTypes must contain supported outbox event types');
+  if (!Object.values(OutboxEventType).includes(options.eventType)) {
+    throw new Error('eventType must be a supported outbox event type');
   }
-  if (new Set(options.eventTypes).size !== options.eventTypes.length) throw new Error('eventTypes must be unique');
   for (const key of [
     'maxConcurrency',
     'pollIntervalMs',
@@ -37,5 +32,5 @@ export function validateDispatcherOptions(options: OutboxDispatcherOptions): Out
   }
   if (options.maxPollIntervalMs < options.pollIntervalMs) throw new Error('maxPollIntervalMs must be >= pollIntervalMs');
   if (options.leaseDurationMs <= options.executionTimeoutMs) throw new Error('leaseDurationMs must exceed executionTimeoutMs');
-  return { ...options, eventTypes: [...options.eventTypes] };
+  return { ...options };
 }
