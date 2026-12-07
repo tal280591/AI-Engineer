@@ -8,7 +8,10 @@ import { OUTBOX_HANDLER_METADATA } from './outbox-handler.decorator';
 export class OutboxHandlerRegistry implements OnModuleInit {
   private readonly handlers = new Map<OutboxEventType, OutboxHandler>();
 
-  constructor(private readonly discoveryService: DiscoveryService, private readonly reflector: Reflector) {}
+  constructor(
+    private readonly discoveryService: DiscoveryService,
+    private readonly reflector: Reflector,
+  ) {}
 
   onModuleInit(): void {
     for (const provider of this.discoveryService.getProviders()) {
@@ -17,7 +20,14 @@ export class OutboxHandlerRegistry implements OnModuleInit {
       if (!metatype) continue;
       const eventType = this.reflector.get<OutboxEventType>(OUTBOX_HANDLER_METADATA, metatype);
       if (eventType === undefined) continue;
-      if (!Object.values(OutboxEventType).includes(eventType) || !provider.isDependencyTreeStatic() || typeof instance !== 'object' || instance === null || !('execute' in instance) || typeof instance.execute !== 'function') {
+      if (
+        !Object.values(OutboxEventType).includes(eventType) ||
+        !provider.isDependencyTreeStatic() ||
+        typeof instance !== 'object' ||
+        instance === null ||
+        !('execute' in instance) ||
+        typeof instance.execute !== 'function'
+      ) {
         throw new Error(`Invalid outbox handler: ${eventType}`);
       }
       if (this.handlers.has(eventType)) throw new Error(`Duplicate outbox handler: ${eventType}`);
