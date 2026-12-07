@@ -1,15 +1,21 @@
-import { Inject, Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { BeforeApplicationShutdown, Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { OutboxEvent } from './entities/outbox-event.entity';
 import { OutboxService } from './outbox.service';
 import { OutboxHandlerRegistry } from './outbox-handler.registry';
 import { OutboxHandler } from './outbox-handler.interface';
 import { OUTBOX_DISPATCHER_OPTIONS, OutboxDispatcherOptions } from './outbox-dispatcher.options';
+import { FailureType, OutboxFailure, OutboxOwnership } from './outbox.types';
 
 @Injectable()
-export class OutboxDispatcher implements OnApplicationBootstrap {
+export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicationShutdown {
+  private readonly logger = new Logger(OutboxDispatcher.name);
   private readonly dispatcherId = randomUUID();
-  private handler!: OutboxHandler;
-  private running = false;
+  private readonly stopPolling = new AbortController();
+  private readonly activeExecutions = new Set<Promise<void>>();
+  private readonly controllers = new Set<AbortController>();
+  private pollingTask?: Promise<void>;
 
   constructor(
     private readonly outboxService: OutboxService,
@@ -21,7 +27,110 @@ export class OutboxDispatcher implements OnApplicationBootstrap {
   onApplicationBootstrap(): void {
     if (!this.options.enabled) return;
 
-    this.handler = this.registry.getHandler(this.options.eventType);
-    this.running = true;
+    const handler = this.registry.getHandler(this.options.eventType);
+    this.pollingTask = this.poll(handler).catch((error: unknown) => {
+      this.logger.error('Dispatcher polling stopped unexpectedly', this.errorMessage(error));
+    });
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
+    this.stopPolling.abort();
+    if (!this.pollingTask) return;
+
+    const deadline = new AbortController();
+    try {
+      const drained = this.pollingTask.then(async () => {
+        await Promise.allSettled(this.activeExecutions);
+        return true;
+      });
+      const expired = delay(this.options.shutdownTimeoutMs, false, { signal: deadline.signal });
+      if (!(await Promise.race([drained, expired]))) {
+        for (const controller of this.controllers) controller.abort();
+        this.logger.warn('Shutdown deadline reached; unfinished claims will recover through lease expiration');
+      }
+    } finally {
+      deadline.abort();
+    }
+  }
+
+  private async poll(handler: OutboxHandler): Promise<void> {
+    const { pollIntervalMs, maxPollIntervalMs, maxConcurrency, leaseDurationMs, eventType } = this.options;
+    const signal = this.stopPolling.signal;
+    let interval = pollIntervalMs;
+
+    while (!signal.aborted) {
+      const capacity = maxConcurrency - this.activeExecutions.size;
+      if (capacity > 0) {
+        try {
+          const events = await this.outboxService.claimEvents(this.dispatcherId, capacity, leaseDurationMs, eventType);
+          if (signal.aborted) return;
+
+          for (const event of events) this.startExecution(event, handler);
+          interval = events.length ? pollIntervalMs : Math.min(interval * 2, maxPollIntervalMs);
+        } catch (error: unknown) {
+          this.logger.error('Failed to claim outbox events', this.errorMessage(error));
+          interval = Math.min(interval * 2, maxPollIntervalMs);
+        }
+      }
+
+      try {
+        await delay(capacity > 0 ? interval : pollIntervalMs, undefined, { signal });
+      } catch (error: unknown) {
+        if (!signal.aborted) throw error;
+      }
+    }
+  }
+
+  private startExecution(event: OutboxEvent, handler: OutboxHandler): void {
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    const execution = this.execute(event, handler, controller)
+      .catch((error: unknown) => {
+        this.logger.error(`Failed to persist outcome for event ${event.id}`, this.errorMessage(error));
+      })
+      .finally(() => {
+        this.activeExecutions.delete(execution);
+        this.controllers.delete(controller);
+      });
+
+    this.activeExecutions.add(execution);
+  }
+
+  private async execute(event: OutboxEvent, handler: OutboxHandler, controller: AbortController): Promise<void> {
+    const ownership: OutboxOwnership = {
+      eventId: event.id,
+      dispatcherId: this.dispatcherId,
+      claimVersion: event.claimVersion,
+    };
+
+    const timer = setTimeout(() => controller.abort(), this.options.executionTimeoutMs);
+    let failure: OutboxFailure | undefined;
+    try {
+      await handler.execute(event, controller.signal);
+    } catch (error: unknown) {
+      failure = {
+        failureType: FailureType.UNKNOWN_OUTCOME,
+        lastError: this.errorMessage(error),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (controller.signal.aborted) {
+      failure = {
+        failureType: FailureType.UNKNOWN_OUTCOME,
+        lastError: 'Execution cancellation requested; publication outcome unknown',
+      };
+    }
+
+    const result = failure ? await this.outboxService.markFailed(ownership, failure) : await this.outboxService.markPublished(ownership);
+
+    if (result.outcome === 'REJECTED') {
+      this.logger.warn(`Ownership lost for event ${event.id}; outcome not persisted`);
+    }
+  }
+
+  private errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error';
   }
 }
