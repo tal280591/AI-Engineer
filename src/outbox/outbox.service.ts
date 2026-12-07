@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { Brackets, DataSource, EntityManager, UpdateResult } from 'typeorm';
 import { OutboxEvent } from './entities/outbox-event.entity';
-import { CreateOutboxEvent, FailureType, OutboxEventType, OutboxFailure, OutboxOwnership, OutboxStatus, OutboxTransitionResult } from './outbox.types';
+import {
+  CreateOutboxEvent,
+  FailureType,
+  OutboxEventType,
+  OutboxFailure,
+  OutboxOwnership,
+  OutboxStatus,
+  OutboxTransitionResult,
+} from './outbox.types';
 
 @Injectable()
 export class OutboxService {
@@ -88,7 +96,7 @@ export class OutboxService {
     const result = await this.ownedEventUpdate(ownership)
       .set({
         status: OutboxStatus.PUBLISHED,
-        publishedAt: () => 'clock_timestamp()',
+        // publishedAt: () => 'clock_timestamp()',
         claimedBy: null,
         claimedAt: null,
         leaseExpiresAt: null,

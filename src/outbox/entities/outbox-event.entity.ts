@@ -14,7 +14,7 @@ export class OutboxEvent {
   @Column({ type: 'jsonb' })
   payload: Record<string, unknown>;
 
-  @Column({ type: 'enum', enum: OutboxStatus, default: OutboxStatus.PENDING })
+  @Column({ type: 'enum', enum: OutboxStatus, enumName: 'outbox_event_status_enum', default: OutboxStatus.PENDING })
   status: OutboxStatus;
 
   @Column({ type: 'varchar', nullable: true })

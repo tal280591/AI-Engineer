@@ -42,6 +42,4 @@ export interface OutboxFailure {
   lastError: string;
 }
 
-export type OutboxTransitionResult =
-  | { outcome: 'APPLIED' }
-  | { outcome: 'REJECTED' };
+export type OutboxTransitionResult = { outcome: 'APPLIED' } | { outcome: 'REJECTED' };
