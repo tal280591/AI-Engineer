@@ -50,12 +50,7 @@ export class OutboxService {
    * Acquire a batch in a short transaction. Broker calls happen after commit.
    * An attempt counts a committed claim, not an external invocation.
    */
-  async claimEvents(
-    dispatcherId: string,
-    batchSize: number,
-    leaseDurationMs: number,
-    eventType: OutboxEventType,
-  ): Promise<OutboxEvent[]> {
+  async claimEvents(dispatcherId: string, batchSize: number, leaseDurationMs: number, eventType: OutboxEventType): Promise<OutboxEvent[]> {
     if (typeof dispatcherId !== 'string' || !dispatcherId.trim()) {
       throw new Error('dispatcherId is required');
     }
@@ -173,11 +168,7 @@ export class OutboxService {
     return { outcome: result.affected === 1 ? 'APPLIED' : 'REJECTED' };
   }
 
-  private async findEligibleEvents(
-    manager: EntityManager,
-    batchSize: number,
-    eventType: OutboxEventType,
-  ): Promise<OutboxEvent[]> {
+  private async findEligibleEvents(manager: EntityManager, batchSize: number, eventType: OutboxEventType): Promise<OutboxEvent[]> {
     return manager
       .getRepository(OutboxEvent)
       .createQueryBuilder('event')

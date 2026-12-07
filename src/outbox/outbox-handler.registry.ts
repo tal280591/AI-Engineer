@@ -40,5 +40,4 @@ export class OutboxHandlerRegistry implements OnModuleInit {
     if (!handler) throw new Error(`Missing outbox handler: ${eventType}`);
     return handler;
   }
-
 }
