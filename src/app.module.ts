@@ -6,6 +6,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiModule } from './ai/ai.module';
 import { ChunksModule } from './chunks/chunks.module';
 import { JobsModule } from './jobs/jobs.module';
+import { OutboxModule } from './outbox/outbox.module';
+import { OutboxEventType } from './outbox/outbox.types';
 
 @Module({
   imports: [
@@ -31,6 +33,16 @@ import { JobsModule } from './jobs/jobs.module';
     AiModule,
     JobsModule,
     ChunksModule,
+    OutboxModule.register({
+      enabled: false,
+      eventType: OutboxEventType.DISPATCH_CHUNKS,
+      maxConcurrency: 5,
+      pollIntervalMs: 500,
+      maxPollIntervalMs: 5000,
+      leaseDurationMs: 60000,
+      executionTimeoutMs: 30000,
+      shutdownTimeoutMs: 35000,
+    }),
   ],
 })
 export class AppModule {}
