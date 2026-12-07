@@ -60,24 +60,46 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
 
     while (!signal.aborted) {
       const capacity = maxConcurrency - this.activeExecutions.size;
-      if (capacity > 0) {
-        try {
-          const events = await this.outboxService.claimEvents(this.dispatcherId, capacity, leaseDurationMs, eventType);
-          if (signal.aborted) return;
-
-          for (const event of events) this.startExecution(event, handler);
-          interval = events.length ? pollIntervalMs : Math.min(interval * 2, maxPollIntervalMs);
-        } catch (error: unknown) {
-          this.logger.error('Failed to claim outbox events', this.errorMessage(error));
-          interval = Math.min(interval * 2, maxPollIntervalMs);
-        }
+      if (capacity <= 0) {
+        await this.waitForCapacity(signal);
+        continue;
       }
 
       try {
-        await delay(capacity > 0 ? interval : pollIntervalMs, undefined, { signal });
+        const events = await this.outboxService.claimEvents(this.dispatcherId, capacity, leaseDurationMs, eventType);
+        if (signal.aborted) return;
+
+        if (events.length) {
+          for (const event of events) this.startExecution(event, handler);
+          interval = pollIntervalMs;
+          continue;
+        }
+      } catch (error: unknown) {
+        this.logger.error('Failed to claim outbox events', this.errorMessage(error));
+      }
+
+      interval = Math.min(interval * 2, maxPollIntervalMs);
+      try {
+        await delay(interval, undefined, { signal });
       } catch (error: unknown) {
         if (!signal.aborted) throw error;
       }
+    }
+  }
+
+  private async waitForCapacity(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+
+    let onAbort!: () => void;
+    const stopped = new Promise<void>((resolve) => {
+      onAbort = () => resolve();
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+    try {
+      await Promise.race([...this.activeExecutions, stopped]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
     }
   }
 
