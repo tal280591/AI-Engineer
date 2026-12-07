@@ -41,7 +41,4 @@ export class OutboxHandlerRegistry implements OnModuleInit {
     return handler;
   }
 
-  validateHandlers(eventTypes: readonly OutboxEventType[]): void {
-    for (const eventType of eventTypes) this.getHandler(eventType);
-  }
 }
