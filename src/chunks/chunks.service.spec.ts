@@ -81,7 +81,7 @@ describe('ChunksService', () => {
     mockMissedClaim();
     chunkRepo.findOne.mockResolvedValue(completedChunk);
 
-    const result = await service.processChunkSafely(completedChunk.id);
+    const result = await service.processChunkSafely(completedChunk.id, 1);
 
     expect(result).toEqual({ outcome: 'SKIPPED' });
     expect(chunkRepo.findOne).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ describe('ChunksService', () => {
       outputTokens: 4,
     });
 
-    await service.processChunkSafely(chunk.id);
+    await service.processChunkSafely(chunk.id, 1);
 
     expect(claimQueryBuilder.set).toHaveBeenCalledWith({
       status: 'running',
@@ -106,30 +106,40 @@ describe('ChunksService', () => {
       attempts: expect.any(Function),
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       startedAt: expect.any(Function),
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      claimVersion: expect.any(Function),
+      claimVersion: 1,
       failedAt: null,
       lastError: null,
     });
     expect(claimQueryBuilder.where).toHaveBeenCalledWith('id = :chunkId', {
       chunkId: chunk.id,
     });
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('status IN (:...statuses)', { statuses: ['pending', 'failed'] });
+    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('status IN (:...statuses)', { statuses: ['pending', 'failed', 'running'] });
     expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('attempts < "maxAttempts"');
+    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" < :deliveryVersion', { deliveryVersion: 1 });
     expect(claimQueryBuilder.returning).toHaveBeenCalledWith('*');
     expect(aiService.generate).toHaveBeenCalledTimes(1);
   });
 
-  it('does not call the AI provider when another worker already claimed the chunk', async () => {
+  it('does not call the AI provider when the delivery generation is already claimed', async () => {
     const runningChunk = makeChunk({ status: 'running', attempts: 1 });
     mockMissedClaim();
     chunkRepo.findOne.mockResolvedValue(runningChunk);
 
-    const result = await service.processChunkSafely(runningChunk.id);
+    const result = await service.processChunkSafely(runningChunk.id, 1);
 
     expect(result).toEqual({ outcome: 'SKIPPED' });
     expect(aiService.generate).not.toHaveBeenCalled();
     expect(chunkRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('allows a newer delivery to reclaim a running chunk', async () => {
+    const chunk = makeChunk({ status: 'running', attempts: 2, claimVersion: 2 });
+    mockClaimedChunk(chunk);
+    aiService.generate.mockResolvedValue({ content: 'summary', inputTokens: 10, outputTokens: 4 });
+
+    await expect(service.processQueuedChunk(chunk.id, 2)).resolves.toEqual({ outcome: 'COMPLETED' });
+    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" < :deliveryVersion', { deliveryVersion: 2 });
+    expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" = :claimVersion', { claimVersion: 2 });
   });
 
   it('stores summary and token usage on the chunk when processing succeeds', async () => {
@@ -141,7 +151,7 @@ describe('ChunksService', () => {
       outputTokens: 4,
     });
 
-    const result = await service.processChunkSafely(chunk.id);
+    const result = await service.processChunkSafely(chunk.id, 1);
 
     expect(aiService.generate).toHaveBeenCalledWith({
       prompt: `Summarize this:\n${chunk.content}`,
@@ -158,7 +168,7 @@ describe('ChunksService', () => {
     mockClaimedChunk(chunk);
     aiService.generate.mockRejectedValue(new Error('provider unavailable'));
 
-    const result = await service.processChunkSafely(chunk.id);
+    const result = await service.processChunkSafely(chunk.id, 1);
 
     expect(result).toEqual({ outcome: 'FAILED', error: 'provider unavailable', exhausted: false });
   });
@@ -169,7 +179,7 @@ describe('ChunksService', () => {
     aiService.generate.mockResolvedValue({ content: 'summary', inputTokens: 10, outputTokens: 4 });
     outcomeQueryBuilder.execute.mockResolvedValue({ affected: 0 });
 
-    await expect(service.processQueuedChunk(chunk.id)).resolves.toEqual({ outcome: 'SKIPPED' });
+    await expect(service.processQueuedChunk(chunk.id, 1)).resolves.toEqual({ outcome: 'SKIPPED' });
     expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion });
   });
 
