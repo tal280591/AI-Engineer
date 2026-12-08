@@ -27,14 +27,6 @@ export class OutboxService {
       throw new Error('Unsupported outbox event type');
     }
 
-    if (typeof input.payload?.jobId !== 'string' || !input.payload.jobId.trim()) {
-      throw new Error('Outbox event requires a jobId');
-    }
-
-    if (input.eventType === OutboxEventType.REDISPATCH_CHUNK && (typeof input.payload.chunkId !== 'string' || !input.payload.chunkId.trim())) {
-      throw new Error('REDISPATCH_CHUNK requires a chunkId');
-    }
-
     const maxAttempts = input.maxAttempts ?? 3;
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 2147483647) {
       throw new Error('maxAttempts must be a positive PostgreSQL integer');
