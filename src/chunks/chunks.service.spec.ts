@@ -1,188 +1,65 @@
 import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
-
 import { AiService } from '../ai/ai.service';
 import { Job } from '../jobs/entities/job.entity';
 import { JOB_SYNTHESIS_JOB_NAME } from '../jobs/job-synthesis.constants';
 import { PlannerService } from '../workflows/planner.service';
 import { ChunksService } from './chunks.service';
+import { ChunkExecutionService } from './chunk-execution.service';
 import { Chunk } from './entities/chunk.entity';
 
-interface UpdateQueryBuilderMock {
-  update: jest.Mock;
-  set: jest.Mock;
-  where: jest.Mock;
-  andWhere: jest.Mock;
-  returning: jest.Mock;
-  execute: jest.Mock;
-}
-
 describe('ChunksService', () => {
-  let jobRepo: { findOne: jest.Mock; save: jest.Mock };
-  let chunkRepo: {
-    find: jest.Mock;
-    findOne: jest.Mock;
-    save: jest.Mock;
-    createQueryBuilder: jest.Mock;
-  };
-  let jobSynthesisQueue: { add: jest.Mock };
-  let outcomeQueryBuilder: UpdateQueryBuilderMock;
-  let claimQueryBuilder: UpdateQueryBuilderMock;
-  let updateQueryBuilders: UpdateQueryBuilderMock[];
-  let aiService: { generate: jest.Mock };
-  let plannerService: {
-    markStepRunning: jest.Mock;
-    markStepDone: jest.Mock;
-    markStepFailed: jest.Mock;
-  };
+  const jobRepo = { findOne: jest.fn(), save: jest.fn() };
+  const chunkRepo = { findOne: jest.fn() };
+  const jobSynthesisQueue = { add: jest.fn() };
+  const aiService = { generate: jest.fn() };
+  const plannerService = { markStepRunning: jest.fn(), markStepDone: jest.fn(), markStepFailed: jest.fn() };
+  const execution = { claim: jest.fn(), inspect: jest.fn(), complete: jest.fn(), fail: jest.fn(), expireExhausted: jest.fn() };
   let service: ChunksService;
-
   beforeEach(() => {
-    jobRepo = {
-      findOne: jest.fn(),
-      save: jest.fn((job: Job) => job),
-    };
-    jobSynthesisQueue = {
-      add: jest.fn(),
-    };
-    outcomeQueryBuilder = makeUpdateQueryBuilderMock();
-    claimQueryBuilder = makeUpdateQueryBuilderMock();
-    updateQueryBuilders = [claimQueryBuilder, outcomeQueryBuilder];
-
-    outcomeQueryBuilder.execute.mockResolvedValue({ affected: 1 });
-    claimQueryBuilder.execute.mockResolvedValue({ raw: [] });
-
-    chunkRepo = {
-      find: jest.fn(),
-      findOne: jest.fn(),
-      save: jest.fn((chunk: Chunk) => chunk),
-      createQueryBuilder: jest.fn(() => updateQueryBuilders.shift() ?? claimQueryBuilder),
-    };
-    aiService = {
-      generate: jest.fn(),
-    };
-    plannerService = {
-      markStepRunning: jest.fn(),
-      markStepDone: jest.fn(),
-      markStepFailed: jest.fn(),
-    };
-
-    service = new ChunksService(
-      jobRepo as unknown as Repository<Job>,
-      chunkRepo as unknown as Repository<Chunk>,
-      jobSynthesisQueue as unknown as Queue,
-      aiService as unknown as AiService,
-      plannerService as unknown as PlannerService,
-    );
+    jest.resetAllMocks();
+    service = new ChunksService(jobRepo as unknown as Repository<Job>, chunkRepo as unknown as Repository<Chunk>,
+      jobSynthesisQueue as unknown as Queue, aiService as unknown as AiService,
+      execution as unknown as ChunkExecutionService, plannerService as unknown as PlannerService);
   });
-
-  it('skips completed chunks without calling the AI provider', async () => {
-    const completedChunk = makeChunk({ status: 'completed', summary: 'done' });
-    mockMissedClaim();
-    chunkRepo.findOne.mockResolvedValue(completedChunk);
-
-    const result = await service.processChunkSafely(completedChunk.id, 1);
-
-    expect(result).toEqual({ outcome: 'SKIPPED' });
-    expect(chunkRepo.findOne).not.toHaveBeenCalled();
+  it('acknowledges completed chunks without invoking AI', async () => {
+    execution.claim.mockResolvedValue(null);
+    execution.inspect.mockResolvedValue(makeChunk({ status: 'completed' }));
+    expect(await service.processQueuedChunk('chunk-1')).toEqual({ outcome: 'COMPLETED' });
     expect(aiService.generate).not.toHaveBeenCalled();
-    expect(chunkRepo.save).not.toHaveBeenCalled();
   });
-
-  it('claims pending chunks atomically before calling the AI provider', async () => {
-    const chunk = makeChunk({ status: 'running', attempts: 1 });
-    mockClaimedChunk(chunk);
-    aiService.generate.mockResolvedValue({
-      content: 'summary',
-      inputTokens: 10,
-      outputTokens: 4,
-    });
-
-    await service.processChunkSafely(chunk.id, 1);
-
-    expect(claimQueryBuilder.set).toHaveBeenCalledWith({
-      status: 'running',
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      attempts: expect.any(Function),
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      startedAt: expect.any(Function),
-      claimVersion: 1,
-      failedAt: null,
-      lastError: null,
-    });
-    expect(claimQueryBuilder.where).toHaveBeenCalledWith('id = :chunkId', {
-      chunkId: chunk.id,
-    });
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('status IN (:...statuses)', { statuses: ['pending', 'failed', 'running'] });
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('attempts < "maxAttempts"');
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" < :deliveryVersion', { deliveryVersion: 1 });
-    expect(claimQueryBuilder.returning).toHaveBeenCalledWith('*');
-    expect(aiService.generate).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not call the AI provider when the delivery generation is already claimed', async () => {
-    const runningChunk = makeChunk({ status: 'running', attempts: 1 });
-    mockMissedClaim();
-    chunkRepo.findOne.mockResolvedValue(runningChunk);
-
-    const result = await service.processChunkSafely(runningChunk.id, 1);
-
-    expect(result).toEqual({ outcome: 'SKIPPED' });
+  it('delays duplicate delivery until lease expiry', async () => {
+    const due = new Date(Date.now() + 60000);
+    execution.claim.mockResolvedValue(null);
+    execution.inspect.mockResolvedValue(makeChunk({ status: 'processing', leaseExpiresAt: due }));
+    expect(await service.processQueuedChunk('chunk-1')).toEqual({ outcome: 'DELAYED', until: due.getTime() });
     expect(aiService.generate).not.toHaveBeenCalled();
-    expect(chunkRepo.save).not.toHaveBeenCalled();
   });
-
-  it('allows a newer delivery to reclaim a running chunk', async () => {
-    const chunk = makeChunk({ status: 'running', attempts: 2, claimVersion: 2 });
-    mockClaimedChunk(chunk);
-    aiService.generate.mockResolvedValue({ content: 'summary', inputTokens: 10, outputTokens: 4 });
-
-    await expect(service.processQueuedChunk(chunk.id, 2)).resolves.toEqual({ outcome: 'COMPLETED' });
-    expect(claimQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" < :deliveryVersion', { deliveryVersion: 2 });
-    expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" = :claimVersion', { claimVersion: 2 });
+  it('persists successful response using the execution token', async () => {
+    const chunk = makeChunk({ status: 'processing', executionToken: 'token' });
+    const response = { content: 'summary', inputTokens: 10, outputTokens: 4 };
+    execution.claim.mockResolvedValue(chunk);
+    aiService.generate.mockResolvedValue(response);
+    execution.complete.mockResolvedValue(true);
+    expect(await service.processQueuedChunk(chunk.id)).toEqual({ outcome: 'COMPLETED' });
+    expect(execution.complete).toHaveBeenCalledWith(chunk.id, 'token', response);
   });
-
-  it('stores summary and token usage on the chunk when processing succeeds', async () => {
-    const chunk = makeChunk({ status: 'running', attempts: 1 });
-    mockClaimedChunk(chunk);
-    aiService.generate.mockResolvedValue({
-      content: 'summary',
-      inputTokens: 10,
-      outputTokens: 4,
-    });
-
-    const result = await service.processChunkSafely(chunk.id, 1);
-
-    expect(aiService.generate).toHaveBeenCalledWith({
-      prompt: `Summarize this:\n${chunk.content}`,
-      maxTokens: 500,
-    });
-    expect(result).toEqual({ outcome: 'COMPLETED' });
-    expect(outcomeQueryBuilder.set).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'completed', summary: 'summary', inputTokens: 10, outputTokens: 4 }),
-    );
+  it('delays retryable failures according to persisted retry time', async () => {
+    const chunk = makeChunk({ status: 'processing', executionToken: 'token', attempts: 1 });
+    const due = new Date(Date.now() + 10000);
+    execution.claim.mockResolvedValue(chunk);
+    aiService.generate.mockRejectedValue(new Error('unavailable'));
+    execution.inspect.mockResolvedValue(makeChunk({ nextAttemptAt: due }));
+    expect(await service.processQueuedChunk(chunk.id)).toEqual({ outcome: 'DELAYED', until: due.getTime() });
+    expect(execution.fail).toHaveBeenCalledWith(chunk, 'unavailable', true);
   });
-
-  it('marks failed chunks without hiding the provider error', async () => {
-    const chunk = makeChunk({ status: 'running', attempts: 1 });
-    mockClaimedChunk(chunk);
-    aiService.generate.mockRejectedValue(new Error('provider unavailable'));
-
-    const result = await service.processChunkSafely(chunk.id, 1);
-
-    expect(result).toEqual({ outcome: 'FAILED', error: 'provider unavailable', exhausted: false });
+  it('does not acknowledge a stale completion while another worker owns the chunk', async () => {
+    execution.claim.mockResolvedValue(makeChunk({ executionToken: 'old' }));
+    aiService.generate.mockResolvedValue({ content: 'stale', inputTokens: 1, outputTokens: 1 });
+    execution.complete.mockResolvedValue(false);
+    execution.inspect.mockResolvedValue(makeChunk({ status: 'processing', leaseExpiresAt: new Date(Date.now() + 60000) }));
+    expect((await service.processQueuedChunk('chunk-1')).outcome).toBe('DELAYED');
   });
-
-  it('discards an outcome when ownership was lost', async () => {
-    const chunk = makeChunk({ status: 'running', attempts: 1 });
-    mockClaimedChunk(chunk);
-    aiService.generate.mockResolvedValue({ content: 'summary', inputTokens: 10, outputTokens: 4 });
-    outcomeQueryBuilder.execute.mockResolvedValue({ affected: 0 });
-
-    await expect(service.processQueuedChunk(chunk.id, 1)).resolves.toEqual({ outcome: 'SKIPPED' });
-    expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion });
-  });
-
   it('queues final synthesis for the parent job after a chunk event completes all chunks', async () => {
     const job = makeJob({ id: 'job-for-chunk' });
     const chunk = makeChunk({ id: 'chunk-for-event', job });
@@ -222,7 +99,7 @@ describe('ChunksService', () => {
     });
     const retryableFailed = makeChunk({
       index: 1,
-      status: 'failed',
+      status: 'pending',
       attempts: 1,
       maxAttempts: 3,
     });
@@ -297,33 +174,7 @@ describe('ChunksService', () => {
     expect(jobSynthesisQueue.add).not.toHaveBeenCalled();
   });
 
-  function mockClaimedChunk(chunk: Chunk): void {
-    claimQueryBuilder.execute.mockResolvedValue({ raw: [chunk] });
-  }
-
-  function mockMissedClaim(): void {
-    claimQueryBuilder.execute.mockResolvedValue({ raw: [] });
-  }
 });
-
-function makeUpdateQueryBuilderMock(): UpdateQueryBuilderMock {
-  const queryBuilder = {
-    update: jest.fn(),
-    set: jest.fn(),
-    where: jest.fn(),
-    andWhere: jest.fn(),
-    returning: jest.fn(),
-    execute: jest.fn(),
-  };
-
-  queryBuilder.update.mockReturnValue(queryBuilder);
-  queryBuilder.set.mockReturnValue(queryBuilder);
-  queryBuilder.where.mockReturnValue(queryBuilder);
-  queryBuilder.andWhere.mockReturnValue(queryBuilder);
-  queryBuilder.returning.mockReturnValue(queryBuilder);
-
-  return queryBuilder;
-}
 
 function makeJob(overrides: Partial<Job> = {}): Job {
   return {
@@ -359,7 +210,9 @@ function makeChunk(overrides: Partial<Chunk> = {}): Chunk {
     status: 'pending',
     summary: null,
     attempts: 0,
-    claimVersion: 0,
+    executionToken: null,
+    leaseExpiresAt: null,
+    nextAttemptAt: new Date(),
     maxAttempts: 3,
     lastError: null,
     startedAt: null,
