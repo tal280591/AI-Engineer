@@ -44,7 +44,7 @@ import { OutboxEventType } from './outbox/outbox.types';
       shutdownTimeoutMs: 35000,
     }),
     OutboxModule.register({
-      enabled: process.env.CHUNK_RECOVERY_ENABLED === 'true',
+      enabled: process.env.CHUNK_RECOVERY_ENABLED !== 'false',
       eventType: OutboxEventType.REDISPATCH_CHUNK,
       maxConcurrency: 5,
       pollIntervalMs: 500,
