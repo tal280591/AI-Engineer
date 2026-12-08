@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository, EntityManager } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { Chunk } from './entities/chunk.entity';
 import { AIResponse } from '../ai/ai.interface';
@@ -72,7 +72,9 @@ export class ChunkExecutionService {
     }).where('id = :id', { id }).andWhere('attempts >= "maxAttempts"')
       .andWhere("status = 'processing' AND \"leaseExpiresAt\" <= clock_timestamp()")
       .execute();
+    if (result.affected === 1) await this.notify(manager, id);
     return result.affected === 1;
+    });
   }
 
   private async notify(manager: EntityManager, id: string): Promise<void> {
