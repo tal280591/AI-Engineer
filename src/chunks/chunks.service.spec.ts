@@ -56,7 +56,11 @@ describe('ChunksService', () => {
       find: jest.fn(),
       findOne: jest.fn(),
       save: jest.fn((chunk: Chunk) => chunk),
-      createQueryBuilder: jest.fn(() => updateQueryBuilders.shift() ?? claimQueryBuilder),
+      createQueryBuilder: jest.fn((alias?: string) =>
+        alias
+          ? { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), getExists: jest.fn().mockResolvedValue(true) }
+          : (updateQueryBuilders.shift() ?? claimQueryBuilder),
+      ),
     };
     aiService = {
       generate: jest.fn(),
@@ -84,6 +88,7 @@ describe('ChunksService', () => {
     const result = await service.processChunkSafely(completedChunk.id);
 
     expect(result).toEqual({ outcome: 'SKIPPED' });
+    expect(chunkRepo.findOne).not.toHaveBeenCalled();
     expect(aiService.generate).not.toHaveBeenCalled();
     expect(chunkRepo.save).not.toHaveBeenCalled();
   });
