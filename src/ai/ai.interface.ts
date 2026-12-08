@@ -1,6 +1,7 @@
 export interface AIRequest {
   prompt: string;
   maxTokens: number;
+  signal?: AbortSignal;
 }
 
 export interface AIResponse {
