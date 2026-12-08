@@ -23,12 +23,16 @@ export class OutboxService {
       throw new Error('Outbox creation requires an active caller transaction');
     }
 
-    if (input.eventType !== OutboxEventType.DISPATCH_CHUNKS) {
+    if (!Object.values(OutboxEventType).includes(input.eventType)) {
       throw new Error('Unsupported outbox event type');
     }
 
     if (typeof input.payload?.jobId !== 'string' || !input.payload.jobId.trim()) {
-      throw new Error('DISPATCH_CHUNKS requires a jobId');
+      throw new Error('Outbox event requires a jobId');
+    }
+
+    if (input.eventType === OutboxEventType.REDISPATCH_CHUNK && (typeof input.payload.chunkId !== 'string' || !input.payload.chunkId.trim())) {
+      throw new Error('REDISPATCH_CHUNK requires a chunkId');
     }
 
     const maxAttempts = input.maxAttempts ?? 3;
