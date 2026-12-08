@@ -1,7 +1,7 @@
 import { Column, Entity, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Job } from '../../jobs/entities/job.entity';
 
-export type ChunkStatus = 'pending' | 'running' | 'processing' | 'completed' | 'failed';
+export type ChunkStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
 @Entity()
 export class Chunk {
@@ -22,9 +22,6 @@ export class Chunk {
 
   @Column({ default: 0 })
   attempts: number;
-
-  @Column({ default: 0 })
-  claimVersion: number;
 
   @Column({ type: 'uuid', nullable: true })
   executionToken: string | null;
