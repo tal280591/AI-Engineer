@@ -34,7 +34,7 @@ import { OutboxEventType } from './outbox/outbox.types';
     JobsModule,
     ChunksModule,
     OutboxModule.register({
-      enabled: false,
+      enabled: true,
       eventType: OutboxEventType.DISPATCH_CHUNKS,
       maxConcurrency: 5,
       pollIntervalMs: 500,
