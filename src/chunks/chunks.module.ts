@@ -1,3 +1,4 @@
+import { OutboxModule } from '../outbox/outbox.module';
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -27,6 +28,7 @@ import { Chunk } from './entities/chunk.entity';
     BullModule.registerQueue({ name: 'analysis' }),
     BullModule.registerQueue({ name: JOB_SYNTHESIS_QUEUE_NAME }),
     AiModule,
+    OutboxModule,
     WorkflowsModule,
   ],
   providers: [ChunksProcessor, ChunksService, ChunkExecutionService],
