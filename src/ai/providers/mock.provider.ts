@@ -2,9 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { AIProvider, AIRequest, AIResponse } from '../ai.interface';
 import { AIProviderError } from '../ai.errors';
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+import { setTimeout as sleep } from 'node:timers/promises';
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
@@ -29,7 +27,7 @@ export class MockProvider implements AIProvider {
 
   async generate(request: AIRequest): Promise<AIResponse> {
     // Simulate network / model latency
-    if (this.latencyMs > 0) await sleep(this.latencyMs);
+    if (this.latencyMs > 0) await sleep(this.latencyMs, undefined, { signal: request.signal });
 
     // Simulate intermittent provider failure
     if (Math.random() < this.errorRate) {
