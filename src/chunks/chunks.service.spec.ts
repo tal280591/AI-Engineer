@@ -114,6 +114,7 @@ describe('ChunksService', () => {
       claimVersion: expect.any(Function),
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       leaseExpiresAt: expect.any(Function),
+      nextRecoveryAt: null,
       failedAt: null,
       lastError: null,
     });
@@ -355,6 +356,7 @@ function makeChunk(overrides: Partial<Chunk> = {}): Chunk {
     attempts: 0,
     claimVersion: 0,
     leaseExpiresAt: null,
+    nextRecoveryAt: null,
     maxAttempts: 3,
     lastError: null,
     startedAt: null,
