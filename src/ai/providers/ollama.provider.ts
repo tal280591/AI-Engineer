@@ -27,6 +27,7 @@ export class OllamaProvider implements AIProvider {
   async generate(request: AIRequest): Promise<AIResponse> {
     const response = await fetch(`${this.baseUrl}/api/generate`, {
       method: 'POST',
+      signal: request.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: this.model,
@@ -39,7 +40,7 @@ export class OllamaProvider implements AIProvider {
     });
 
     if (!response.ok) {
-      throw new Error(`Ollama request failed with ${response.status}: ${await response.text()}`);
+      throw Object.assign(new Error(`Ollama request failed with ${response.status}: ${await response.text()}`), { status: response.status });
     }
 
     const data = (await response.json()) as OllamaGenerateResponse;
