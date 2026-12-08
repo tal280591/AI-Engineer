@@ -43,16 +43,6 @@ import { OutboxEventType } from './outbox/outbox.types';
       executionTimeoutMs: 30000,
       shutdownTimeoutMs: 35000,
     }),
-    OutboxModule.register({
-      enabled: process.env.CHUNK_RECOVERY_ENABLED !== 'false',
-      eventType: OutboxEventType.REDISPATCH_CHUNK,
-      maxConcurrency: 5,
-      pollIntervalMs: 500,
-      maxPollIntervalMs: 5000,
-      leaseDurationMs: 60000,
-      executionTimeoutMs: 30000,
-      shutdownTimeoutMs: 35000,
-    }),
   ],
 })
 export class AppModule {}
