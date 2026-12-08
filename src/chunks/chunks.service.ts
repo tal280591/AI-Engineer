@@ -2,7 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
-import { IsNull, LessThan, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 
 import { AiService } from '../ai/ai.service';
 import { AIResponse } from '../ai/ai.interface';
@@ -12,7 +12,6 @@ import { PlannerService } from '../workflows/planner.service';
 import { Chunk } from './entities/chunk.entity';
 
 const STALE_RUNNING_MS = 10 * 60 * 1000;
-const RECOVER_RUNNING_ON_JOB_START_MS = 0;
 const RETRYABLE_FAILURE_MESSAGE = 'Job has retryable failed chunks; waiting for BullMQ retry';
 const EXHAUSTED_FAILURE_MESSAGE = 'One or more chunks exhausted retry attempts';
 
@@ -43,37 +42,6 @@ export class ChunksService {
     private readonly aiService: AiService,
     private readonly plannerService: PlannerService,
   ) {}
-
-  /**
-   * Runs one analysis pass for a job.
-   *
-   * BullMQ is the tool that wakes this method up, but database state decides
-   * what still needs work. A fresh BullMQ pass means any already-running chunk
-   * belongs to an earlier interrupted pass, so those chunks are recovered
-   * immediately before selecting processable work. If retryable chunks fail
-   * during this pass, the method throws after persisting their failed state so
-   * BullMQ can schedule the next pass without losing chunk-level memory.
-   */
-  async runJob(jobId: string): Promise<void> {
-    const job = await this.jobRepo.findOne({ where: { id: jobId } });
-
-    if (!job) {
-      throw new Error(`Job ${jobId} not found`);
-    }
-
-    await this.markJobRunning(job);
-    await this.resetStaleRunningChunks(jobId, RECOVER_RUNNING_ON_JOB_START_MS);
-
-    const chunks = await this.getProcessableChunks(jobId);
-    for (const chunk of chunks) {
-      await this.processChunkSafely(chunk.id);
-    }
-
-    const finalized = await this.finalizeJobStatus(jobId);
-    if (finalized.hasRetryableFailures) {
-      throw new Error(RETRYABLE_FAILURE_MESSAGE);
-    }
-  }
 
   /**
    * Processes one BullMQ chunk job and throws when the queue should retry it.
@@ -115,66 +83,6 @@ export class ChunksService {
     }
 
     return this.finalizeJobStatus(chunk.job.id);
-  }
-
-  /**
-   * Converts stale running chunks into retryable failed chunks.
-   *
-   * Phase 2 mapping:
-   * - Memory: uses startedAt to detect work abandoned by a crashed worker.
-   * - State Machine: moves stale running -> failed.
-   * - Guardrails: prevents chunks from being stuck in running forever.
-   */
-  async resetStaleRunningChunks(jobId: string, staleAfterMs = STALE_RUNNING_MS): Promise<number> {
-    const staleBefore = new Date(Date.now() - staleAfterMs);
-    const staleChunks = await this.chunkRepo.find({
-      where: [
-        {
-          job: { id: jobId },
-          status: 'running',
-          startedAt: LessThan(staleBefore),
-        },
-        {
-          job: { id: jobId },
-          status: 'running',
-          startedAt: IsNull(),
-        },
-      ],
-      relations: ['job'],
-    });
-
-    const now = new Date();
-    for (const chunk of staleChunks) {
-      chunk.status = 'failed';
-      chunk.failedAt = now;
-      chunk.lastError = `Chunk was running for more than ${staleAfterMs}ms and was reset for retry`;
-      await this.chunkRepo.save(chunk);
-    }
-
-    return staleChunks.length;
-  }
-
-  /**
-   * Returns chunks that are safe and useful to process for a job.
-   *
-   * Phase 2 mapping:
-   * - Workflow: selects unfinished chunk-analysis steps.
-   * - Memory: reads durable chunk state from Postgres.
-   * - State Machine: allows pending chunks and retryable failed chunks.
-   * - Guardrails: excludes completed chunks so summaries and token totals are
-   *   not duplicated during retries.
-   */
-  async getProcessableChunks(jobId: string): Promise<Chunk[]> {
-    const chunks = await this.chunkRepo.find({
-      where: [
-        { job: { id: jobId }, status: 'pending' },
-        { job: { id: jobId }, status: 'failed' },
-      ],
-      relations: ['job'],
-      order: { index: 'ASC' },
-    });
-
-    return chunks.filter((chunk) => chunk.status === 'pending' || chunk.attempts < chunk.maxAttempts);
   }
 
   /**
@@ -375,15 +283,6 @@ export class ChunksService {
     }
 
     return this.getChunkAfterMissedClaim(chunk.id);
-  }
-
-  private async markJobRunning(job: Job): Promise<Job> {
-    job.status = 'running';
-    job.startedAt ??= new Date();
-    job.completedAt = null;
-    job.failedAt = null;
-    job.lastError = null;
-    return this.jobRepo.save(job);
   }
 
   private async markChunkCompleted(chunk: Chunk, response: AIResponse): Promise<Chunk> {
