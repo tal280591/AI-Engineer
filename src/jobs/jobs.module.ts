@@ -5,6 +5,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { OutboxModule } from '../outbox/outbox.module';
 import { AiModule } from '../ai/ai.module';
 import { Chunk } from '../chunks/entities/chunk.entity';
+import { DispatchChunksHandler } from './dispatch-chunks.handler';
 import { JobsService } from './jobs.service';
 import { JobsController } from './jobs.controller';
 import { Job } from './entities/job.entity';
@@ -33,7 +34,7 @@ import { WorkflowsModule } from '../workflows/workflow.module';
     WorkflowsModule,
     OutboxModule,
   ],
-  providers: [JobsService, JobSynthesisProcessor, JobSynthesisService],
+  providers: [JobsService, JobSynthesisProcessor, JobSynthesisService, DispatchChunksHandler],
   controllers: [JobsController],
 })
 export class JobsModule {}
