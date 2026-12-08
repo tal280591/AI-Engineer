@@ -1,3 +1,6 @@
+import { WorkflowOrchestratorService } from '../workflows/workflow-orchestrator.service';
+import { ChunkTerminatedHandler } from '../workflows/chunk-terminated.handler';
+import { DispatchSynthesisHandler } from './dispatch-synthesis.handler';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
@@ -34,7 +37,7 @@ import { WorkflowsModule } from '../workflows/workflow.module';
     WorkflowsModule,
     OutboxModule,
   ],
-  providers: [JobsService, JobSynthesisProcessor, JobSynthesisService, DispatchChunksHandler],
+  providers: [JobsService, JobSynthesisProcessor, JobSynthesisService, DispatchChunksHandler, WorkflowOrchestratorService, ChunkTerminatedHandler, DispatchSynthesisHandler],
   controllers: [JobsController],
 })
 export class JobsModule {}
