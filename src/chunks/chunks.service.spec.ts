@@ -155,7 +155,9 @@ describe('ChunksService', () => {
       maxTokens: 500,
     });
     expect(result).toEqual({ outcome: 'COMPLETED' });
-    expect(outcomeQueryBuilder.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', summary: 'summary', inputTokens: 10, outputTokens: 4 }));
+    expect(outcomeQueryBuilder.set).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'completed', summary: 'summary', inputTokens: 10, outputTokens: 4 }),
+    );
   });
 
   it('marks failed chunks without hiding the provider error', async () => {

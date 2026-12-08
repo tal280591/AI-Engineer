@@ -42,12 +42,15 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
   async recoverBatch(): Promise<void> {
     const { terminal, deliveries } = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(Chunk);
-      const rows = await repo.createQueryBuilder('chunk')
-        .where(`(
+      const rows = await repo
+        .createQueryBuilder('chunk')
+        .where(
+          `(
           (chunk.status = 'running' AND (chunk.leaseExpiresAt <= statement_timestamp() OR chunk.leaseExpiresAt IS NULL))
           OR (chunk.status IN ('pending', 'failed') AND chunk.attempts < chunk.maxAttempts
             AND (chunk.nextRecoveryAt IS NULL OR chunk.nextRecoveryAt <= statement_timestamp()))
-        )`)
+        )`,
+        )
         .orderBy('chunk.nextRecoveryAt', 'ASC', 'NULLS FIRST')
         .addOrderBy('chunk.id', 'ASC')
         .take(50)
