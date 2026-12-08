@@ -112,6 +112,7 @@ export class JobsService {
           index: i,
           content: chunks[i],
           status: 'pending',
+          nextRecoveryAt: new Date(Date.now() + 60_000),
           maxAttempts: DEFAULT_CHUNK_MAX_ATTEMPTS,
         });
         const savedChunk = await manager.save(chunk);
