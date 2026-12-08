@@ -7,6 +7,8 @@ export enum OutboxStatus {
 
 export enum OutboxEventType {
   DISPATCH_CHUNKS = 'DISPATCH_CHUNKS',
+  CHUNK_TERMINATED = 'CHUNK_TERMINATED',
+  DISPATCH_SYNTHESIS = 'DISPATCH_SYNTHESIS',
 }
 
 export enum FailureType {
@@ -21,6 +23,8 @@ export interface DispatchChunksPayload {
 
 export interface OutboxPayloadMap {
   [OutboxEventType.DISPATCH_CHUNKS]: DispatchChunksPayload;
+  [OutboxEventType.CHUNK_TERMINATED]: { jobId: string; chunkId: string };
+  [OutboxEventType.DISPATCH_SYNTHESIS]: { jobId: string };
 }
 
 export type CreateOutboxEvent = {
