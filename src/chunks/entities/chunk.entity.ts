@@ -23,6 +23,9 @@ export class Chunk {
   @Column({ default: 0 })
   attempts: number;
 
+  @Column({ default: 0 })
+  claimVersion: number;
+
   @Column({ default: 3 })
   maxAttempts: number;
 
