@@ -1,5 +1,5 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job as BullJob, UnrecoverableError } from 'bullmq';
+import { Job as BullJob, UnrecoverableError, DelayedError } from 'bullmq';
 
 import { ChunksService } from './chunks.service';
 
@@ -35,14 +35,19 @@ export class ChunksProcessor extends WorkerHost {
    * - Tools: throws failed chunk work back to BullMQ attempts/backoff.
    * - Memory: the chunks service reads and writes durable chunk state.
    */
-  async process(job: BullJob<AnalyzeChunkJobData>) {
+  async process(job: BullJob<AnalyzeChunkJobData>, token?: string) {
     if (job.name !== CHUNK_QUEUE_JOB_NAME) return;
 
-    if (job.id !== `chunk-${job.data.chunkId}` || !Number.isSafeInteger(job.attemptsStarted) || job.attemptsStarted < 1) {
+    if (job.id !== `chunk-${job.data.chunkId}`) {
       throw new UnrecoverableError('Invalid chunk delivery identity');
     }
 
-    const result = await this.chunksService.processQueuedChunk(job.data.chunkId, job.attemptsStarted);
+    const result = await this.chunksService.processQueuedChunk(job.data.chunkId);
+    if (result.outcome === 'DELAYED') {
+      if (!token) throw new Error('Missing BullMQ lock token');
+      await job.moveToDelayed(result.until, token);
+      throw new DelayedError();
+    }
     if (result.outcome === 'FAILED') {
       if (result.exhausted) throw new UnrecoverableError(result.error);
       throw new Error(result.error);
