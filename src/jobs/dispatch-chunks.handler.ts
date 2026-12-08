@@ -28,7 +28,7 @@ export class DispatchChunksHandler implements OutboxHandler {
 
     const chunks = await this.chunkRepo.find({
       where: { job: { id: jobId } },
-      select: { id: true, maxAttempts: true },
+      select: { id: true },
     });
 
     if (chunks.length === 0) {
@@ -43,7 +43,7 @@ export class DispatchChunksHandler implements OutboxHandler {
         data: { jobId, chunkId: chunk.id },
         opts: {
           jobId: `chunk-${chunk.id}`,
-          attempts: chunk.maxAttempts,
+          attempts: 5,
           backoff: { type: 'exponential', delay: 1000 },
         },
       })),
