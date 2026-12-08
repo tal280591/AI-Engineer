@@ -56,11 +56,7 @@ describe('ChunksService', () => {
       find: jest.fn(),
       findOne: jest.fn(),
       save: jest.fn((chunk: Chunk) => chunk),
-      createQueryBuilder: jest.fn((alias?: string) =>
-        alias
-          ? { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), getExists: jest.fn().mockResolvedValue(true) }
-          : (updateQueryBuilders.shift() ?? claimQueryBuilder),
-      ),
+      createQueryBuilder: jest.fn(() => updateQueryBuilders.shift() ?? claimQueryBuilder),
     };
     aiService = {
       generate: jest.fn(),
@@ -112,9 +108,6 @@ describe('ChunksService', () => {
       startedAt: expect.any(Function),
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       claimVersion: expect.any(Function),
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      leaseExpiresAt: expect.any(Function),
-      nextRecoveryAt: null,
       failedAt: null,
       lastError: null,
     });
@@ -177,7 +170,7 @@ describe('ChunksService', () => {
     outcomeQueryBuilder.execute.mockResolvedValue({ affected: 0 });
 
     await expect(service.processQueuedChunk(chunk.id)).resolves.toEqual({ outcome: 'SKIPPED' });
-    expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"leaseExpiresAt" > clock_timestamp()');
+    expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion });
   });
 
   it('queues final synthesis for the parent job after a chunk event completes all chunks', async () => {
@@ -357,8 +350,6 @@ function makeChunk(overrides: Partial<Chunk> = {}): Chunk {
     summary: null,
     attempts: 0,
     claimVersion: 0,
-    leaseExpiresAt: null,
-    nextRecoveryAt: null,
     maxAttempts: 3,
     lastError: null,
     startedAt: null,
