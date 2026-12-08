@@ -6,7 +6,7 @@ import { OutboxService } from './outbox.service';
 import { OutboxHandlerRegistry } from './outbox-handler.registry';
 import { OutboxHandler } from './outbox-handler.interface';
 import { OUTBOX_DISPATCHER_OPTIONS, OutboxDispatcherOptions } from './outbox-dispatcher.options';
-import { FailureType, OutboxFailure, OutboxOwnership } from './outbox.types';
+import { FailureType, OutboxFailure, OutboxOwnership, OutboxEventType } from './outbox.types';
 
 @Injectable()
 export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -27,8 +27,7 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
   onApplicationBootstrap(): void {
     if (!this.options.enabled) return;
 
-    const handler = this.registry.getHandler(this.options.eventType);
-    this.pollingTask = this.poll(handler).catch((error: unknown) => {
+    this.pollingTask = this.poll().catch((error: unknown) => {
       this.logger.error('Dispatcher polling stopped unexpectedly', this.errorMessage(error));
     });
   }
@@ -53,7 +52,7 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
     }
   }
 
-  private async poll(handler: OutboxHandler): Promise<void> {
+  private async poll(): Promise<void> {
     const { pollIntervalMs, maxPollIntervalMs, maxConcurrency, leaseDurationMs, eventType } = this.options;
     const signal = this.stopPolling.signal;
     let interval = pollIntervalMs;
@@ -66,11 +65,16 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
       }
 
       try {
-        const events = await this.outboxService.claimEvents(this.dispatcherId, capacity, leaseDurationMs, eventType);
+        const types = [eventType, ...Object.values(OutboxEventType).filter(type => type !== eventType)];
+        const events: OutboxEvent[] = [];
+        for (const type of types) {
+          if (events.length >= capacity) break;
+          events.push(...await this.outboxService.claimEvents(this.dispatcherId, capacity - events.length, leaseDurationMs, type));
+        }
         if (signal.aborted) return;
 
         if (events.length) {
-          for (const event of events) this.startExecution(event, handler);
+          for (const event of events) this.startExecution(event, this.registry.getHandler(event.eventType));
           interval = pollIntervalMs;
           continue;
         }
