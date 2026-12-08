@@ -1,6 +1,4 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -13,24 +11,15 @@ import { OutboxEventType } from '../outbox/outbox.types';
 import { PlannerService } from '../workflows/planner.service';
 
 const DEFAULT_CHUNK_MAX_ATTEMPTS = 3;
-const CHUNK_QUEUE_JOB_NAME = 'analyze-chunk';
-
-interface CreatedChunkJob {
-  chunkId: string;
-  jobId: string;
-  maxAttempts: number;
-}
 
 interface CreateJobTransactionResult {
   jobId: string;
   reused: boolean;
-  chunksToEnqueue: CreatedChunkJob[];
 }
 
 @Injectable()
 export class JobsService {
   constructor(
-    @InjectQueue('analysis') private queue: Queue,
     @InjectRepository(Job) private jobRepo: Repository<Job>,
     private readonly plannerService: PlannerService,
     private readonly outboxService: OutboxService,
@@ -41,10 +30,10 @@ export class JobsService {
    *
    * Phase 2 mapping:
    * - Workflow: starts the document analysis pipeline by creating a job and chunks.
-   * - Tools: enqueues one BullMQ job per chunk after the DB transaction commits.
+   * - Tools: persists publication intent in the same transaction.
    * - Memory: stores the idempotency claim before creating the job.
    * - Guardrails: prevents duplicate POST /jobs requests from creating duplicate jobs
-   *   and uses stable BullMQ chunk job IDs to avoid duplicate chunk queue items.
+   *   and leaves publication to the outbox dispatcher.
    */
   async createJob(text: string, headers: { idempotencyKey?: string }): Promise<{ jobId: string; reused: boolean }> {
     this.validateCreateJobInput(text);
@@ -61,7 +50,6 @@ export class JobsService {
         return {
           jobId: existing.resourceId,
           reused: true,
-          chunksToEnqueue: [],
         };
       }
 
@@ -85,7 +73,6 @@ export class JobsService {
           return {
             jobId: again.resourceId,
             reused: true,
-            chunksToEnqueue: [],
           };
         }
 
@@ -105,7 +92,6 @@ export class JobsService {
       const chunks = this.chunkText(text, 1500);
       await this.plannerService.markStepRunning(jobId, 'PREPARE_UNITS', manager, { chunkSize: 100, textLength: text.length });
 
-      const chunksToEnqueue: CreatedChunkJob[] = [];
       for (let i = 0; i < chunks.length; i++) {
         const chunk = manager.create(Chunk, {
           job,
@@ -114,12 +100,7 @@ export class JobsService {
           status: 'pending',
           maxAttempts: DEFAULT_CHUNK_MAX_ATTEMPTS,
         });
-        const savedChunk = await manager.save(chunk);
-        chunksToEnqueue.push({
-          chunkId: savedChunk.id,
-          jobId,
-          maxAttempts: savedChunk.maxAttempts,
-        });
+        await manager.save(chunk);
       }
 
       job.totalChunks = chunks.length;
@@ -132,13 +113,8 @@ export class JobsService {
         payload: { jobId },
       });
 
-      return { jobId, reused: false, chunksToEnqueue };
+      return { jobId, reused: false };
     });
-
-    // 4) Temporary direct publication until the Outbox dispatcher takes over.
-    if (!result.reused) {
-      await this.enqueueChunkJobs(result.chunksToEnqueue);
-    }
 
     return { jobId: result.jobId, reused: result.reused };
   }
@@ -148,34 +124,6 @@ export class JobsService {
       where: { id },
       relations: ['chunks', 'executionPlan', 'executionPlan.steps'],
     });
-  }
-
-  private async enqueueChunkJobs(chunks: CreatedChunkJob[]): Promise<void> {
-    if (chunks.length === 0) return;
-
-    await this.queue.addBulk(
-      chunks.map((chunk) => ({
-        name: CHUNK_QUEUE_JOB_NAME,
-        data: { jobId: chunk.jobId, chunkId: chunk.chunkId },
-        opts: {
-          jobId: this.buildChunkQueueJobId(chunk.chunkId),
-          attempts: 5,
-          backoff: { type: 'exponential', delay: 1000 },
-        },
-      })),
-    );
-  }
-
-  /**
-   * Builds a stable BullMQ custom job id for one chunk.
-   *
-   * Phase 2 mapping:
-   * - Tools: BullMQ uses this id to avoid duplicate queue entries.
-   * - Guardrails: avoids ':' because BullMQ reserves it internally and rejects
-   *   custom ids that contain that character.
-   */
-  private buildChunkQueueJobId(chunkId: string): string {
-    return `chunk-${chunkId}`;
   }
 
   /**
