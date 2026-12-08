@@ -13,7 +13,7 @@ export class AnthropicProvider implements AIProvider {
       model: 'claude-opus-4-6',
       max_tokens: request.maxTokens,
       messages: [{ role: 'user', content: request.prompt }],
-    });
+    }, { signal: request.signal, maxRetries: 0 });
 
     return {
       content: extractText(response.content),
