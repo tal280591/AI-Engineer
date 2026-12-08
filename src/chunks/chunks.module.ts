@@ -7,6 +7,7 @@ import { Job } from '../jobs/entities/job.entity';
 import { JOB_SYNTHESIS_QUEUE_NAME } from '../jobs/job-synthesis.constants';
 import { WorkflowsModule } from '../workflows/workflow.module';
 import { ChunksProcessor } from './chunks.processor';
+import { ChunkExecutionService } from './chunk-execution.service';
 import { ChunksService } from './chunks.service';
 import { Chunk } from './entities/chunk.entity';
 
@@ -28,6 +29,6 @@ import { Chunk } from './entities/chunk.entity';
     AiModule,
     WorkflowsModule,
   ],
-  providers: [ChunksProcessor, ChunksService],
+  providers: [ChunksProcessor, ChunksService, ChunkExecutionService],
 })
 export class ChunksModule {}
