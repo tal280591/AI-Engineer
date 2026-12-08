@@ -46,9 +46,9 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
         .createQueryBuilder('chunk')
         .where(
           `(
-          (chunk.status = 'running' AND (chunk.leaseExpiresAt <= statement_timestamp() OR chunk.leaseExpiresAt IS NULL))
-          OR (chunk.status IN ('pending', 'failed') AND chunk.attempts < chunk.maxAttempts
-            AND (chunk.nextRecoveryAt IS NULL OR chunk.nextRecoveryAt <= statement_timestamp()))
+          (chunk.status = 'running' AND (chunk."leaseExpiresAt" <= statement_timestamp() OR chunk."leaseExpiresAt" IS NULL))
+          OR (chunk.status IN ('pending', 'failed') AND chunk.attempts < chunk."maxAttempts"
+            AND (chunk."nextRecoveryAt" IS NULL OR chunk."nextRecoveryAt" <= statement_timestamp()))
         )`,
         )
         .orderBy('chunk.nextRecoveryAt', 'ASC', 'NULLS FIRST')
