@@ -11,7 +11,7 @@ import { DEFAULT_JOB_SYNTHESIS_MAX_ATTEMPTS, JOB_SYNTHESIS_JOB_NAME, JOB_SYNTHES
 import { PlannerService } from '../workflows/planner.service';
 import { Chunk } from './entities/chunk.entity';
 
-import { CHUNK_LEASE_MS, ChunkExecutionResult } from './chunks.types';
+import { ChunkExecutionResult } from './chunks.types';
 const RETRYABLE_FAILURE_MESSAGE = 'Job has retryable failed chunks; waiting for retry';
 const EXHAUSTED_FAILURE_MESSAGE = 'One or more chunks exhausted retry attempts';
 
@@ -98,14 +98,6 @@ export class ChunksService {
       return { outcome: 'SKIPPED' };
     }
     await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
-    const ownsLease = await this.chunkRepo
-      .createQueryBuilder('chunk')
-      .where('chunk.id = :id', { id: chunk.id })
-      .andWhere('chunk.status = :status', { status: 'running' })
-      .andWhere('chunk.claimVersion = :version', { version: chunk.claimVersion })
-      .andWhere('chunk.leaseExpiresAt > clock_timestamp()')
-      .getExists();
-    if (!ownsLease) return { outcome: 'SKIPPED' };
 
     let response: AIResponse;
     try {
@@ -188,8 +180,6 @@ export class ChunksService {
         attempts: () => '"attempts" + 1',
         claimVersion: () => '"claimVersion" + 1',
         startedAt: () => 'clock_timestamp()',
-        leaseExpiresAt: () => `clock_timestamp() + interval '${CHUNK_LEASE_MS} milliseconds'`,
-        nextRecoveryAt: null,
         failedAt: null,
         lastError: null,
       })
@@ -263,16 +253,13 @@ export class ChunksService {
         inputTokens: response.inputTokens,
         outputTokens: response.outputTokens,
         status: 'completed',
-        nextRecoveryAt: null,
         completedAt: () => 'clock_timestamp()',
-        leaseExpiresAt: null,
         failedAt: null,
         lastError: null,
       })
       .where('id = :chunkId', { chunkId: chunk.id })
       .andWhere('status = :status', { status: 'running' })
       .andWhere('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion })
-      .andWhere('"leaseExpiresAt" > clock_timestamp()')
       .execute();
 
     return result.affected === 1 ? { outcome: 'COMPLETED' } : { outcome: 'SKIPPED' };
@@ -284,15 +271,12 @@ export class ChunksService {
       .update(Chunk)
       .set({
         status: 'failed',
-        nextRecoveryAt: () => "clock_timestamp() + interval '1 minute'",
         failedAt: () => 'clock_timestamp()',
-        leaseExpiresAt: null,
         lastError: this.toErrorMessage(error),
       })
       .where('id = :chunkId', { chunkId: chunk.id })
       .andWhere('status = :status', { status: 'running' })
       .andWhere('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion })
-      .andWhere('"leaseExpiresAt" > clock_timestamp()')
       .execute();
 
     return result.affected === 1
