@@ -55,7 +55,7 @@ export class ChunksService {
    *   error is rethrown to BullMQ.
    * - Guardrails: duplicate queue deliveries become no-ops for completed chunks.
    */
-  async processQueuedChunk(chunkId: string, _deliveryVersion?: number): Promise<ChunkExecutionResult> {
+  async processQueuedChunk(chunkId: string): Promise<ChunkExecutionResult> {
     const chunk = await this.execution.claim(chunkId);
     if (!chunk) return this.resolveDelivery(chunkId);
     let response: AIResponse;
@@ -110,20 +110,6 @@ export class ChunksService {
   }
 
   /**
-   * Processes one chunk only after acquiring ownership.
-   *
-   * Phase 2 mapping:
-   * - Tools: calls the configured AI provider only after the DB claim succeeds.
-   * - Memory: Postgres atomically grants execution ownership.
-   * - State Machine: pending/failed/running -> running on a newer queue delivery.
-   * - Guardrails: duplicate workers that do not receive a claimed row become
-   *   no-ops, so they do not call the provider or duplicate token usage.
-   */
-  async processChunkSafely(chunkId: string, deliveryVersion?: number): Promise<ChunkExecutionResult> {
-    return this.processQueuedChunk(chunkId, deliveryVersion);
-  }
-
-  /**
    * Recalculates chunk progress and queues final synthesis when ready.
    *
    * Phase 2 mapping:
@@ -173,16 +159,6 @@ export class ChunksService {
     return { job, hasRetryableFailures };
   }
 
-  /**
-   * Atomically claims a retryable chunk for one worker.
-   *
-   * Phase 2 mapping:
-   * - Memory: the database combines eligibility checking and claiming.
-   * - State Machine: only newer deliveries of unfinished chunks with attempts left can move to
-   *   running.
-   * - Guardrails: if another worker already changed the row, RETURNING yields
-   *   no chunk and the caller must not process provider work.
-   */
   private async applySynthesizingJobState(job: Job): Promise<void> {
     if (job.status === 'completed' && job.finalSummary) return;
 
