@@ -1,5 +1,5 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job as BullJob } from 'bullmq';
+import { Job as BullJob, UnrecoverableError } from 'bullmq';
 
 import { ChunksService } from './chunks.service';
 
@@ -38,7 +38,11 @@ export class ChunksProcessor extends WorkerHost {
   async process(job: BullJob<AnalyzeChunkJobData>) {
     if (job.name !== CHUNK_QUEUE_JOB_NAME) return;
 
-    await this.chunksService.processQueuedChunk(job.data.chunkId);
+    const result = await this.chunksService.processQueuedChunk(job.data.chunkId);
+    if (result.outcome === 'FAILED') {
+      if (result.exhausted) throw new UnrecoverableError(result.error);
+      throw new Error(result.error);
+    }
   }
 
   /**
