@@ -11,7 +11,7 @@ import { DEFAULT_JOB_SYNTHESIS_MAX_ATTEMPTS, JOB_SYNTHESIS_JOB_NAME, JOB_SYNTHES
 import { PlannerService } from '../workflows/planner.service';
 import { Chunk } from './entities/chunk.entity';
 
-const STALE_RUNNING_MS = 10 * 60 * 1000;
+import { CHUNK_LEASE_MS, ChunkExecutionResult } from './chunks.types';
 const RETRYABLE_FAILURE_MESSAGE = 'Job has retryable failed chunks; waiting for BullMQ retry';
 const EXHAUSTED_FAILURE_MESSAGE = 'One or more chunks exhausted retry attempts';
 
@@ -53,14 +53,8 @@ export class ChunksService {
    *   error is rethrown to BullMQ.
    * - Guardrails: duplicate queue deliveries become no-ops for completed chunks.
    */
-  async processQueuedChunk(chunkId: string): Promise<Chunk> {
-    const chunk = await this.processChunkSafely(chunkId);
-
-    if (chunk.status === 'failed') {
-      throw new Error(chunk.lastError ?? `Chunk ${chunk.id} failed`);
-    }
-
-    return chunk;
+  async processQueuedChunk(chunkId: string): Promise<ChunkExecutionResult> {
+    return this.processChunkSafely(chunkId);
   }
 
   /**
@@ -95,24 +89,25 @@ export class ChunksService {
    * - Guardrails: duplicate workers that do not receive a claimed row become
    *   no-ops, so they do not call the provider or duplicate token usage.
    */
-  async processChunkSafely(chunkId: string): Promise<Chunk> {
-    await this.recoverStaleRunningChunk(chunkId);
-
+  async processChunkSafely(chunkId: string): Promise<ChunkExecutionResult> {
     const chunk = await this.claimChunkForProcessing(chunkId);
-
     if (!chunk) {
-      return this.getChunkAfterMissedClaim(chunkId);
+      const current = await this.getChunkAfterMissedClaim(chunkId);
+      if (current.status === 'completed' || current.status === 'running') return { outcome: 'SKIPPED' };
+      return {
+        outcome: 'FAILED',
+        error: current.lastError ?? 'Chunk claim unavailable',
+        exhausted: current.attempts >= current.maxAttempts,
+      };
     }
-
-    const claimedChunk = await this.ensureChunkJob(chunk);
-    if (claimedChunk.status !== 'running' || claimedChunk.claimVersion !== chunk.claimVersion) {
-      return claimedChunk;
-    }
-
-    await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
 
     let response: AIResponse;
     try {
+      const claimedChunk = await this.ensureChunkJob(chunk);
+      if (claimedChunk.status !== 'running' || claimedChunk.claimVersion !== chunk.claimVersion) {
+        return { outcome: 'SKIPPED' };
+      }
+      await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
       response = await this.aiService.generate({
         prompt: `Summarize this:\n${claimedChunk.content}`,
         maxTokens: 500,
@@ -120,7 +115,6 @@ export class ChunksService {
     } catch (error) {
       return this.markChunkFailed(chunk, error);
     }
-
     return this.markChunkCompleted(chunk, response);
   }
 
@@ -175,34 +169,6 @@ export class ChunksService {
   }
 
   /**
-   * Converts this chunk from stale running to failed before claiming.
-   *
-   * Phase 2 mapping:
-   * - Memory: startedAt tells us whether a running owner is too old to trust.
-   * - State Machine: running(stale) moves to failed before normal retry logic.
-   * - Guardrails: fresh running chunks are left alone, so active workers are not
-   *   interrupted by duplicate deliveries.
-   */
-  private async recoverStaleRunningChunk(chunkId: string, staleAfterMs = STALE_RUNNING_MS): Promise<void> {
-    const staleBefore = new Date(Date.now() - staleAfterMs);
-
-    await this.chunkRepo
-      .createQueryBuilder()
-      .update(Chunk)
-      .set({
-        status: 'failed',
-        failedAt: new Date(),
-        lastError: `Chunk was running for more than ${staleAfterMs}ms and was reset for retry`,
-      })
-      .where('id = :chunkId', { chunkId })
-      .andWhere('status = :status', { status: 'running' })
-      .andWhere('("startedAt" < :staleBefore OR "startedAt" IS NULL)', {
-        staleBefore,
-      })
-      .execute();
-  }
-
-  /**
    * Atomically claims a retryable chunk for one worker.
    *
    * Phase 2 mapping:
@@ -220,7 +186,8 @@ export class ChunksService {
         status: 'running',
         attempts: () => '"attempts" + 1',
         claimVersion: () => '"claimVersion" + 1',
-        startedAt: new Date(),
+        startedAt: () => 'clock_timestamp()',
+        leaseExpiresAt: () => `clock_timestamp() + interval '${CHUNK_LEASE_MS} milliseconds'`,
         failedAt: null,
         lastError: null,
       })
@@ -285,8 +252,8 @@ export class ChunksService {
     return this.getChunkAfterMissedClaim(chunk.id);
   }
 
-  private async markChunkCompleted(chunk: Chunk, response: AIResponse): Promise<Chunk> {
-    await this.chunkRepo
+  private async markChunkCompleted(chunk: Chunk, response: AIResponse): Promise<ChunkExecutionResult> {
+    const result = await this.chunkRepo
       .createQueryBuilder()
       .update(Chunk)
       .set({
@@ -294,33 +261,39 @@ export class ChunksService {
         inputTokens: response.inputTokens,
         outputTokens: response.outputTokens,
         status: 'completed',
-        completedAt: new Date(),
+        completedAt: () => 'clock_timestamp()',
+        leaseExpiresAt: null,
         failedAt: null,
         lastError: null,
       })
       .where('id = :chunkId', { chunkId: chunk.id })
       .andWhere('status = :status', { status: 'running' })
       .andWhere('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion })
+      .andWhere('"leaseExpiresAt" > clock_timestamp()')
       .execute();
 
-    return this.getChunkAfterMissedClaim(chunk.id);
+    return result.affected === 1 ? { outcome: 'COMPLETED' } : { outcome: 'SKIPPED' };
   }
 
-  private async markChunkFailed(chunk: Chunk, error: unknown): Promise<Chunk> {
-    await this.chunkRepo
+  private async markChunkFailed(chunk: Chunk, error: unknown): Promise<ChunkExecutionResult> {
+    const result = await this.chunkRepo
       .createQueryBuilder()
       .update(Chunk)
       .set({
         status: 'failed',
-        failedAt: new Date(),
+        failedAt: () => 'clock_timestamp()',
+        leaseExpiresAt: null,
         lastError: this.toErrorMessage(error),
       })
       .where('id = :chunkId', { chunkId: chunk.id })
       .andWhere('status = :status', { status: 'running' })
       .andWhere('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion })
+      .andWhere('"leaseExpiresAt" > clock_timestamp()')
       .execute();
 
-    return this.getChunkAfterMissedClaim(chunk.id);
+    return result.affected === 1
+      ? { outcome: 'FAILED', error: this.toErrorMessage(error), exhausted: chunk.attempts >= chunk.maxAttempts }
+      : { outcome: 'SKIPPED' };
   }
 
   private async applySynthesizingJobState(job: Job): Promise<void> {
