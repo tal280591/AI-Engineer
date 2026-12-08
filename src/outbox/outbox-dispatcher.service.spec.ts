@@ -90,9 +90,12 @@ describe('OutboxDispatcher', () => {
 
   it('retains capacity after cancellation and persists a late successful outcome', async () => {
     let complete!: () => void;
-    execute.mockImplementationOnce(() => new Promise<void>((resolve) => {
-        complete = resolve;
-      }));
+    execute.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
     dispatcher.onApplicationBootstrap();
     await jest.advanceTimersByTimeAsync(options.executionTimeoutMs);
 
@@ -136,9 +139,12 @@ describe('OutboxDispatcher', () => {
 
   it('stops claiming and drains active execution during shutdown', async () => {
     let complete!: () => void;
-    execute.mockImplementationOnce(() => new Promise<void>((resolve) => {
-        complete = resolve;
-      }));
+    execute.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
     dispatcher.onApplicationBootstrap();
     await jest.advanceTimersByTimeAsync(0);
 
