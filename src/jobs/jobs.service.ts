@@ -159,7 +159,7 @@ export class JobsService {
         data: { jobId: chunk.jobId, chunkId: chunk.chunkId },
         opts: {
           jobId: this.buildChunkQueueJobId(chunk.chunkId),
-          attempts: chunk.maxAttempts,
+          attempts: 5,
           backoff: { type: 'exponential', delay: 1000 },
         },
       })),
