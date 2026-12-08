@@ -38,7 +38,11 @@ export class ChunksProcessor extends WorkerHost {
   async process(job: BullJob<AnalyzeChunkJobData>) {
     if (job.name !== CHUNK_QUEUE_JOB_NAME) return;
 
-    const result = await this.chunksService.processQueuedChunk(job.data.chunkId);
+    if (job.id !== `chunk-${job.data.chunkId}` || !Number.isSafeInteger(job.attemptsStarted) || job.attemptsStarted < 1) {
+      throw new UnrecoverableError('Invalid chunk delivery identity');
+    }
+
+    const result = await this.chunksService.processQueuedChunk(job.data.chunkId, job.attemptsStarted);
     if (result.outcome === 'FAILED') {
       if (result.exhausted) throw new UnrecoverableError(result.error);
       throw new Error(result.error);
