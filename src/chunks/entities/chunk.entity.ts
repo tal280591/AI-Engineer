@@ -38,12 +38,6 @@ export class Chunk {
   @Column({ nullable: true, type: 'timestamp' })
   completedAt: Date | null;
 
-  @Column({ nullable: true, type: 'timestamptz' })
-  leaseExpiresAt: Date | null;
-
-  @Column({ nullable: true, type: 'timestamptz' })
-  nextRecoveryAt: Date | null;
-
   @Column({ nullable: true, type: 'timestamp' })
   failedAt: Date | null;
 
