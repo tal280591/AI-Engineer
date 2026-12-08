@@ -138,13 +138,6 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
       clearTimeout(timer);
     }
 
-    if (controller.signal.aborted) {
-      failure = {
-        failureType: FailureType.UNKNOWN_OUTCOME,
-        lastError: 'Execution cancellation requested; publication outcome unknown',
-      };
-    }
-
     const result = failure ? await this.outboxService.markFailed(ownership, failure) : await this.outboxService.markPublished(ownership);
 
     if (result.outcome === 'REJECTED') {
