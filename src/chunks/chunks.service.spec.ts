@@ -26,7 +26,7 @@ describe('ChunksService', () => {
     createQueryBuilder: jest.Mock;
   };
   let jobSynthesisQueue: { add: jest.Mock };
-  let staleRecoveryQueryBuilder: UpdateQueryBuilderMock;
+  let outcomeQueryBuilder: UpdateQueryBuilderMock;
   let claimQueryBuilder: UpdateQueryBuilderMock;
   let updateQueryBuilders: UpdateQueryBuilderMock[];
   let aiService: { generate: jest.Mock };
@@ -45,11 +45,11 @@ describe('ChunksService', () => {
     jobSynthesisQueue = {
       add: jest.fn(),
     };
-    staleRecoveryQueryBuilder = makeUpdateQueryBuilderMock();
+    outcomeQueryBuilder = makeUpdateQueryBuilderMock();
     claimQueryBuilder = makeUpdateQueryBuilderMock();
-    updateQueryBuilders = [staleRecoveryQueryBuilder, claimQueryBuilder];
+    updateQueryBuilders = [claimQueryBuilder, outcomeQueryBuilder];
 
-    staleRecoveryQueryBuilder.execute.mockResolvedValue({ affected: 0 });
+    outcomeQueryBuilder.execute.mockResolvedValue({ affected: 1 });
     claimQueryBuilder.execute.mockResolvedValue({ raw: [] });
 
     chunkRepo = {
@@ -83,39 +83,9 @@ describe('ChunksService', () => {
 
     const result = await service.processChunkSafely(completedChunk.id);
 
-    expect(result).toBe(completedChunk);
+    expect(result).toEqual({ outcome: 'SKIPPED' });
     expect(aiService.generate).not.toHaveBeenCalled();
     expect(chunkRepo.save).not.toHaveBeenCalled();
-  });
-
-  it('recovers stale running chunk state before claiming work', async () => {
-    const chunk = makeChunk({ status: 'running', attempts: 2 });
-    mockClaimedChunk(chunk);
-    aiService.generate.mockResolvedValue({
-      content: 'summary',
-      inputTokens: 10,
-      outputTokens: 4,
-    });
-
-    await service.processChunkSafely(chunk.id);
-
-    expect(staleRecoveryQueryBuilder.set).toHaveBeenCalledWith({
-      status: 'failed',
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      failedAt: expect.any(Date),
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      lastError: expect.stringContaining('reset for retry'),
-    });
-    expect(staleRecoveryQueryBuilder.where).toHaveBeenCalledWith('id = :chunkId', { chunkId: chunk.id });
-    expect(staleRecoveryQueryBuilder.andWhere).toHaveBeenCalledWith('status = :status', { status: 'running' });
-    expect(staleRecoveryQueryBuilder.andWhere).toHaveBeenCalledWith('("startedAt" < :staleBefore OR "startedAt" IS NULL)', {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      staleBefore: expect.any(Date),
-    });
-    expect(staleRecoveryQueryBuilder.execute).toHaveBeenCalledTimes(1);
-    expect(staleRecoveryQueryBuilder.execute.mock.invocationCallOrder[0]).toBeLessThan(
-      claimQueryBuilder.execute.mock.invocationCallOrder[0],
-    );
   });
 
   it('claims pending chunks atomically before calling the AI provider', async () => {
@@ -134,7 +104,11 @@ describe('ChunksService', () => {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       attempts: expect.any(Function),
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      startedAt: expect.any(Date),
+      startedAt: expect.any(Function),
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      claimVersion: expect.any(Function),
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      leaseExpiresAt: expect.any(Function),
       failedAt: null,
       lastError: null,
     });
@@ -154,7 +128,7 @@ describe('ChunksService', () => {
 
     const result = await service.processChunkSafely(runningChunk.id);
 
-    expect(result).toBe(runningChunk);
+    expect(result).toEqual({ outcome: 'SKIPPED' });
     expect(aiService.generate).not.toHaveBeenCalled();
     expect(chunkRepo.save).not.toHaveBeenCalled();
   });
@@ -174,12 +148,8 @@ describe('ChunksService', () => {
       prompt: `Summarize this:\n${chunk.content}`,
       maxTokens: 500,
     });
-    expect(result.status).toBe('completed');
-    expect(result.attempts).toBe(1);
-    expect(result.summary).toBe('summary');
-    expect(result.inputTokens).toBe(10);
-    expect(result.outputTokens).toBe(4);
-    expect(result.completedAt).toBeInstanceOf(Date);
+    expect(result).toEqual({ outcome: 'COMPLETED' });
+    expect(outcomeQueryBuilder.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', summary: 'summary', inputTokens: 10, outputTokens: 4 }));
   });
 
   it('marks failed chunks without hiding the provider error', async () => {
@@ -189,22 +159,17 @@ describe('ChunksService', () => {
 
     const result = await service.processChunkSafely(chunk.id);
 
-    expect(result.status).toBe('failed');
-    expect(result.attempts).toBe(1);
-    expect(result.lastError).toBe('provider unavailable');
-    expect(result.failedAt).toBeInstanceOf(Date);
+    expect(result).toEqual({ outcome: 'FAILED', error: 'provider unavailable', exhausted: false });
   });
 
-  it('throws failed queued chunks back to BullMQ after persisting state', async () => {
+  it('discards an outcome when ownership was lost', async () => {
     const chunk = makeChunk({ status: 'running', attempts: 1 });
     mockClaimedChunk(chunk);
-    aiService.generate.mockRejectedValue(new Error('provider unavailable'));
+    aiService.generate.mockResolvedValue({ content: 'summary', inputTokens: 10, outputTokens: 4 });
+    outcomeQueryBuilder.execute.mockResolvedValue({ affected: 0 });
 
-    await expect(service.processQueuedChunk(chunk.id)).rejects.toThrow('provider unavailable');
-
-    expect(chunk.status).toBe('failed');
-    expect(chunk.attempts).toBe(1);
-    expect(chunk.lastError).toBe('provider unavailable');
+    await expect(service.processQueuedChunk(chunk.id)).resolves.toEqual({ outcome: 'SKIPPED' });
+    expect(outcomeQueryBuilder.andWhere).toHaveBeenCalledWith('"leaseExpiresAt" > clock_timestamp()');
   });
 
   it('queues final synthesis for the parent job after a chunk event completes all chunks', async () => {
@@ -383,6 +348,8 @@ function makeChunk(overrides: Partial<Chunk> = {}): Chunk {
     status: 'pending',
     summary: null,
     attempts: 0,
+    claimVersion: 0,
+    leaseExpiresAt: null,
     maxAttempts: 3,
     lastError: null,
     startedAt: null,
