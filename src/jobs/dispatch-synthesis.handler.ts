@@ -13,7 +13,10 @@ import { JOB_SYNTHESIS_QUEUE_NAME, JOB_SYNTHESIS_JOB_NAME } from './job-synthesi
 @Injectable()
 @OutboxEventHandler(OutboxEventType.DISPATCH_SYNTHESIS)
 export class DispatchSynthesisHandler implements OutboxHandler {
-  constructor(@InjectRepository(Job) private readonly jobs: Repository<Job>, @InjectQueue(JOB_SYNTHESIS_QUEUE_NAME) private readonly queue: Queue) {}
+  constructor(
+    @InjectRepository(Job) private readonly jobs: Repository<Job>,
+    @InjectQueue(JOB_SYNTHESIS_QUEUE_NAME) private readonly queue: Queue,
+  ) {}
   async execute(event: OutboxEvent, signal: AbortSignal): Promise<void> {
     const { jobId } = event.payload;
     if (typeof jobId !== 'string' || !jobId.trim()) throw new Error('Missing jobId');
@@ -21,6 +24,10 @@ export class DispatchSynthesisHandler implements OutboxHandler {
     const job = await this.jobs.findOneByOrFail({ id: jobId });
     if (job.status !== 'synthesizing') return;
     signal.throwIfAborted();
-    await this.queue.add(JOB_SYNTHESIS_JOB_NAME, { jobId }, { jobId: `synthesis-${jobId}`, attempts: job.synthesisMaxAttempts, backoff: { type: 'exponential', delay: 1000 } });
+    await this.queue.add(
+      JOB_SYNTHESIS_JOB_NAME,
+      { jobId },
+      { jobId: `synthesis-${jobId}`, attempts: job.synthesisMaxAttempts, backoff: { type: 'exponential', delay: 1000 } },
+    );
   }
 }

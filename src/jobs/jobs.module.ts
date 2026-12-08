@@ -37,7 +37,15 @@ import { WorkflowsModule } from '../workflows/workflow.module';
     WorkflowsModule,
     OutboxModule,
   ],
-  providers: [JobsService, JobSynthesisProcessor, JobSynthesisService, DispatchChunksHandler, WorkflowOrchestratorService, ChunkTerminatedHandler, DispatchSynthesisHandler],
+  providers: [
+    JobsService,
+    JobSynthesisProcessor,
+    JobSynthesisService,
+    DispatchChunksHandler,
+    WorkflowOrchestratorService,
+    ChunkTerminatedHandler,
+    DispatchSynthesisHandler,
+  ],
   controllers: [JobsController],
 })
 export class JobsModule {}

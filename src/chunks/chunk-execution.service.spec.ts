@@ -4,8 +4,13 @@ import { Chunk } from './entities/chunk.entity';
 
 describe('ChunkExecutionService', () => {
   const qb = {
-    update: jest.fn(), set: jest.fn(), where: jest.fn(), andWhere: jest.fn(),
-    returning: jest.fn(), setParameter: jest.fn(), execute: jest.fn(),
+    update: jest.fn(),
+    set: jest.fn(),
+    where: jest.fn(),
+    andWhere: jest.fn(),
+    returning: jest.fn(),
+    setParameter: jest.fn(),
+    execute: jest.fn(),
   };
   const service = new ChunkExecutionService({ createQueryBuilder: () => qb } as unknown as Repository<Chunk>);
   beforeEach(() => {
@@ -28,14 +33,16 @@ describe('ChunkExecutionService', () => {
     expect(qb.andWhere).toHaveBeenCalledWith('"leaseExpiresAt" > clock_timestamp()');
   });
 
-  it.each([[1, true, 'pending'], [3, true, 'failed'], [1, false, 'failed']] as const)(
-    'attempt %i retryable %s transitions to %s', async (attempts, retryable, status) => {
-      qb.execute.mockResolvedValue({ affected: 1 });
-      const chunk = Object.assign(new Chunk(), { id: 'id', executionToken: 'token', attempts, maxAttempts: 3 });
-      expect(await service.fail(chunk, 'error', retryable)).toBe(true);
-      expect(qb.set).toHaveBeenCalledWith(expect.objectContaining({ status, executionToken: null, leaseExpiresAt: null }));
-    },
-  );
+  it.each([
+    [1, true, 'pending'],
+    [3, true, 'failed'],
+    [1, false, 'failed'],
+  ] as const)('attempt %i retryable %s transitions to %s', async (attempts, retryable, status) => {
+    qb.execute.mockResolvedValue({ affected: 1 });
+    const chunk = Object.assign(new Chunk(), { id: 'id', executionToken: 'token', attempts, maxAttempts: 3 });
+    expect(await service.fail(chunk, 'error', retryable)).toBe(true);
+    expect(qb.set).toHaveBeenCalledWith(expect.objectContaining({ status, executionToken: null, leaseExpiresAt: null }));
+  });
 
   it('finalizes expired last attempts conditionally', async () => {
     qb.execute.mockResolvedValue({ affected: 1 });

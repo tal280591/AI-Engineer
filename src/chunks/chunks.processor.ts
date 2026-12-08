@@ -53,5 +53,4 @@ export class ChunksProcessor extends WorkerHost {
       throw new Error(result.error);
     }
   }
-
 }

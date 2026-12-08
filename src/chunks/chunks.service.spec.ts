@@ -18,9 +18,14 @@ describe('ChunksService', () => {
   let service: ChunksService;
   beforeEach(() => {
     jest.resetAllMocks();
-    service = new ChunksService(jobRepo as unknown as Repository<Job>, chunkRepo as unknown as Repository<Chunk>,
-      jobSynthesisQueue as unknown as Queue, aiService as unknown as AiService,
-      execution as unknown as ChunkExecutionService, plannerService as unknown as PlannerService);
+    service = new ChunksService(
+      jobRepo as unknown as Repository<Job>,
+      chunkRepo as unknown as Repository<Chunk>,
+      jobSynthesisQueue as unknown as Queue,
+      aiService as unknown as AiService,
+      execution as unknown as ChunkExecutionService,
+      plannerService as unknown as PlannerService,
+    );
   });
   it('acknowledges completed chunks without invoking AI', async () => {
     execution.claim.mockResolvedValue(null);
@@ -173,7 +178,6 @@ describe('ChunksService', () => {
     expect(job.failedAt).toBeInstanceOf(Date);
     expect(jobSynthesisQueue.add).not.toHaveBeenCalled();
   });
-
 });
 
 function makeJob(overrides: Partial<Job> = {}): Job {

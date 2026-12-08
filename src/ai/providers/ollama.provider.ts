@@ -40,7 +40,9 @@ export class OllamaProvider implements AIProvider {
     });
 
     if (!response.ok) {
-      throw Object.assign(new Error(`Ollama request failed with ${response.status}: ${await response.text()}`), { status: response.status });
+      throw Object.assign(new Error(`Ollama request failed with ${response.status}: ${await response.text()}`), {
+        status: response.status,
+      });
     }
 
     const data = (await response.json()) as OllamaGenerateResponse;

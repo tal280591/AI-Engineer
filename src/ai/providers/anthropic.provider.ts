@@ -9,11 +9,14 @@ export class AnthropicProvider implements AIProvider {
   });
 
   async generate(request: AIRequest): Promise<AIResponse> {
-    const response = await this.client.messages.create({
-      model: 'claude-opus-4-6',
-      max_tokens: request.maxTokens,
-      messages: [{ role: 'user', content: request.prompt }],
-    }, { signal: request.signal, maxRetries: 0 });
+    const response = await this.client.messages.create(
+      {
+        model: 'claude-opus-4-6',
+        max_tokens: request.maxTokens,
+        messages: [{ role: 'user', content: request.prompt }],
+      },
+      { signal: request.signal, maxRetries: 0 },
+    );
 
     return {
       content: extractText(response.content),

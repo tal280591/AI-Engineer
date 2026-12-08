@@ -21,12 +21,7 @@ import { Chunk } from './entities/chunk.entity';
  * - Memory: gives ChunksService access to Job and Chunk repositories.
  */
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([Job, Chunk]),
-    BullModule.registerQueue({ name: 'analysis' }),
-    AiModule,
-    OutboxModule,
-  ],
+  imports: [TypeOrmModule.forFeature([Job, Chunk]), BullModule.registerQueue({ name: 'analysis' }), AiModule, OutboxModule],
   providers: [ChunksProcessor, ChunksService, ChunkExecutionService],
 })
 export class ChunksModule {}

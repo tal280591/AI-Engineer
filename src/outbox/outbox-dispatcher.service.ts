@@ -65,11 +65,11 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
       }
 
       try {
-        const types = [eventType, ...Object.values(OutboxEventType).filter(type => type !== eventType)];
+        const types = [eventType, ...Object.values(OutboxEventType).filter((type) => type !== eventType)];
         const events: OutboxEvent[] = [];
         for (const type of types) {
           if (events.length >= capacity) break;
-          events.push(...await this.outboxService.claimEvents(this.dispatcherId, capacity - events.length, leaseDurationMs, type));
+          events.push(...(await this.outboxService.claimEvents(this.dispatcherId, capacity - events.length, leaseDurationMs, type)));
         }
         if (signal.aborted) return;
 
