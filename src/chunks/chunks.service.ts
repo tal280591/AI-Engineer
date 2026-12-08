@@ -12,7 +12,7 @@ import { PlannerService } from '../workflows/planner.service';
 import { Chunk } from './entities/chunk.entity';
 
 import { CHUNK_LEASE_MS, ChunkExecutionResult } from './chunks.types';
-const RETRYABLE_FAILURE_MESSAGE = 'Job has retryable failed chunks; waiting for BullMQ retry';
+const RETRYABLE_FAILURE_MESSAGE = 'Job has retryable failed chunks; waiting for retry';
 const EXHAUSTED_FAILURE_MESSAGE = 'One or more chunks exhausted retry attempts';
 
 interface FinalizedJobState {
@@ -189,6 +189,7 @@ export class ChunksService {
         claimVersion: () => '"claimVersion" + 1',
         startedAt: () => 'clock_timestamp()',
         leaseExpiresAt: () => `clock_timestamp() + interval '${CHUNK_LEASE_MS} milliseconds'`,
+        nextRecoveryAt: null,
         failedAt: null,
         lastError: null,
       })
@@ -262,6 +263,7 @@ export class ChunksService {
         inputTokens: response.inputTokens,
         outputTokens: response.outputTokens,
         status: 'completed',
+        nextRecoveryAt: null,
         completedAt: () => 'clock_timestamp()',
         leaseExpiresAt: null,
         failedAt: null,
@@ -282,6 +284,7 @@ export class ChunksService {
       .update(Chunk)
       .set({
         status: 'failed',
+        nextRecoveryAt: () => "clock_timestamp() + interval '1 minute'",
         failedAt: () => 'clock_timestamp()',
         leaseExpiresAt: null,
         lastError: this.toErrorMessage(error),
