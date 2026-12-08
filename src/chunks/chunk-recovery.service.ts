@@ -19,8 +19,7 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
   ) {}
 
   onApplicationBootstrap(): void {
-    // Enable together with the redispatch dispatcher after integration testing.
-    if (process.env.CHUNK_RECOVERY_ENABLED !== 'true') return;
+    if (process.env.CHUNK_RECOVERY_ENABLED === 'false') return;
     this.schedule();
   }
 
@@ -43,9 +42,12 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
     const exhausted = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(Chunk);
       const rows = await repo.createQueryBuilder('chunk')
-        .where('chunk.status = :status', { status: 'running' })
-        .andWhere('(chunk.leaseExpiresAt <= statement_timestamp() OR chunk.leaseExpiresAt IS NULL)')
-        .orderBy('chunk.leaseExpiresAt', 'ASC')
+        .where(`(
+          (chunk.status = 'running' AND (chunk.leaseExpiresAt <= statement_timestamp() OR chunk.leaseExpiresAt IS NULL))
+          OR (chunk.status IN ('pending', 'failed') AND chunk.attempts < chunk.maxAttempts
+            AND (chunk.nextRecoveryAt IS NULL OR chunk.nextRecoveryAt <= statement_timestamp()))
+        )`)
+        .orderBy('chunk.nextRecoveryAt', 'ASC', 'NULLS FIRST')
         .addOrderBy('chunk.id', 'ASC')
         .take(50)
         .setLock('pessimistic_write')
@@ -55,10 +57,10 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
       for (const row of rows) {
         const chunk = await repo.findOneOrFail({ where: { id: row.id }, relations: ['job'] });
         await repo.update(chunk.id, {
-          status: 'failed',
-          failedAt: () => 'clock_timestamp()',
-          leaseExpiresAt: null,
-          lastError: 'Execution lease expired',
+          ...(chunk.status === 'running'
+            ? { status: 'failed' as const, failedAt: () => 'clock_timestamp()', leaseExpiresAt: null, lastError: 'Execution lease expired' }
+            : {}),
+          nextRecoveryAt: () => "clock_timestamp() + interval '1 minute'",
         });
         if (chunk.attempts >= chunk.maxAttempts) {
           terminal.push(chunk.id);
