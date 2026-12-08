@@ -59,16 +59,21 @@ export class ChunksService {
     const chunk = await this.execution.claim(chunkId);
     if (!chunk) return this.resolveDelivery(chunkId);
     let response: AIResponse;
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       response = await Promise.race([
-        this.aiService.generate({ prompt: `Summarize this:\n${chunk.content}`, maxTokens: 500 }),
+        this.aiService.generate({ prompt: `Summarize this:\n${chunk.content}`, maxTokens: 500, signal: controller.signal }),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('LLM execution timed out')), 30000);
+          timer = setTimeout(() => {
+            const error = new Error('LLM execution timed out');
+            reject(error);
+            controller.abort(error);
+          }, 30000);
         }),
       ]);
     } catch (error) {
-      await this.execution.fail(chunk, this.toErrorMessage(error), true);
+      await this.execution.fail(chunk, this.toErrorMessage(error), this.isRetryable(error));
       return this.resolveDelivery(chunkId);
     } finally {
       if (timer) clearTimeout(timer);
@@ -198,6 +203,11 @@ export class ChunksService {
     job.completedAt = null;
     job.failedAt = new Date();
     job.lastError = message;
+  }
+
+  private isRetryable(error: unknown): boolean {
+    const status = (error as { status?: unknown } | null)?.status;
+    return typeof status !== 'number' || status === 408 || status === 409 || status === 429 || status >= 500;
   }
 
   private toErrorMessage(error: unknown): string {
