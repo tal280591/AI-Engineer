@@ -6,6 +6,9 @@ import { AiModule } from '../ai/ai.module';
 import { Job } from '../jobs/entities/job.entity';
 import { JOB_SYNTHESIS_QUEUE_NAME } from '../jobs/job-synthesis.constants';
 import { WorkflowsModule } from '../workflows/workflow.module';
+import { OutboxModule } from '../outbox/outbox.module';
+import { ChunkRecoveryService } from './chunk-recovery.service';
+import { RedispatchChunkHandler } from './redispatch-chunk.handler';
 import { ChunksProcessor } from './chunks.processor';
 import { ChunksService } from './chunks.service';
 import { Chunk } from './entities/chunk.entity';
@@ -27,7 +30,8 @@ import { Chunk } from './entities/chunk.entity';
     BullModule.registerQueue({ name: JOB_SYNTHESIS_QUEUE_NAME }),
     AiModule,
     WorkflowsModule,
+    OutboxModule,
   ],
-  providers: [ChunksProcessor, ChunksService],
+  providers: [ChunksProcessor, ChunksService, ChunkRecoveryService, RedispatchChunkHandler],
 })
 export class ChunksModule {}
