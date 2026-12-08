@@ -44,7 +44,7 @@ export class ChunksService {
   ) {}
 
   /**
-   * Processes one BullMQ chunk job and throws when the queue should retry it.
+   * Processes one delivery and returns its execution outcome.
    *
    * Phase 2 mapping:
    * - Tools: aligns BullMQ attempts with one durable chunk unit.
@@ -80,34 +80,35 @@ export class ChunksService {
   }
 
   /**
-   * Processes one chunk only after recovering stale state and claiming it.
+   * Processes one chunk only after acquiring ownership.
    *
    * Phase 2 mapping:
    * - Tools: calls the configured AI provider only after the DB claim succeeds.
-   * - Memory: Postgres performs stale recovery and claiming from durable state.
-   * - State Machine: running(stale) -> failed, then pending/failed -> running.
+   * - Memory: Postgres atomically grants execution ownership.
+   * - State Machine: pending/failed -> running. Recovery is independent.
    * - Guardrails: duplicate workers that do not receive a claimed row become
    *   no-ops, so they do not call the provider or duplicate token usage.
    */
   async processChunkSafely(chunkId: string): Promise<ChunkExecutionResult> {
     const chunk = await this.claimChunkForProcessing(chunkId);
-    if (!chunk) {
-      const current = await this.getChunkAfterMissedClaim(chunkId);
-      if (current.status === 'completed' || current.status === 'running') return { outcome: 'SKIPPED' };
-      return {
-        outcome: 'FAILED',
-        error: current.lastError ?? 'Chunk claim unavailable',
-        exhausted: current.attempts >= current.maxAttempts,
-      };
+    if (!chunk) return { outcome: 'SKIPPED' };
+
+    const claimedChunk = await this.ensureChunkJob(chunk);
+    if (claimedChunk.status !== 'running' || claimedChunk.claimVersion !== chunk.claimVersion) {
+      return { outcome: 'SKIPPED' };
     }
+    await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
+    const ownsLease = await this.chunkRepo
+      .createQueryBuilder('chunk')
+      .where('chunk.id = :id', { id: chunk.id })
+      .andWhere('chunk.status = :status', { status: 'running' })
+      .andWhere('chunk.claimVersion = :version', { version: chunk.claimVersion })
+      .andWhere('chunk.leaseExpiresAt > clock_timestamp()')
+      .getExists();
+    if (!ownsLease) return { outcome: 'SKIPPED' };
 
     let response: AIResponse;
     try {
-      const claimedChunk = await this.ensureChunkJob(chunk);
-      if (claimedChunk.status !== 'running' || claimedChunk.claimVersion !== chunk.claimVersion) {
-        return { outcome: 'SKIPPED' };
-      }
-      await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
       response = await this.aiService.generate({
         prompt: `Summarize this:\n${claimedChunk.content}`,
         maxTokens: 500,
@@ -220,14 +221,14 @@ export class ChunksService {
   }
 
   /**
-   * Loads the current chunk state when this worker did not win the claim.
+   * Loads the chunk and its parent relation.
    *
    * Phase 2 mapping:
-   * - Memory: returns the durable state that prevented claiming.
+   * - Memory: loads the durable chunk state.
    * - Guardrails: completed, exhausted, or already-running chunks become safe
    *   no-ops for this worker.
    */
-  private async getChunkAfterMissedClaim(chunkId: string): Promise<Chunk> {
+  private async loadChunkWithJob(chunkId: string): Promise<Chunk> {
     const chunk = await this.chunkRepo.findOne({
       where: { id: chunkId },
       relations: ['job'],
@@ -249,7 +250,7 @@ export class ChunksService {
       return chunk;
     }
 
-    return this.getChunkAfterMissedClaim(chunk.id);
+    return this.loadChunkWithJob(chunk.id);
   }
 
   private async markChunkCompleted(chunk: Chunk, response: AIResponse): Promise<ChunkExecutionResult> {
