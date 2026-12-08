@@ -197,18 +197,23 @@ export class ChunksService {
     }
 
     const claimedChunk = await this.ensureChunkJob(chunk);
+    if (claimedChunk.status !== 'running' || claimedChunk.claimVersion !== chunk.claimVersion) {
+      return claimedChunk;
+    }
+
     await this.plannerService.markStepRunning(claimedChunk.job.id, 'PROCESS_UNITS', this.jobRepo.manager, { chunkId: claimedChunk.id });
 
+    let response: AIResponse;
     try {
-      const response = await this.aiService.generate({
+      response = await this.aiService.generate({
         prompt: `Summarize this:\n${claimedChunk.content}`,
         maxTokens: 500,
       });
-
-      return this.markChunkCompleted(claimedChunk, response);
     } catch (error) {
-      return this.markChunkFailed(claimedChunk, error);
+      return this.markChunkFailed(chunk, error);
     }
+
+    return this.markChunkCompleted(chunk, response);
   }
 
   /**
@@ -306,6 +311,7 @@ export class ChunksService {
       .set({
         status: 'running',
         attempts: () => '"attempts" + 1',
+        claimVersion: () => '"claimVersion" + 1',
         startedAt: new Date(),
         failedAt: null,
         lastError: null,
@@ -381,21 +387,41 @@ export class ChunksService {
   }
 
   private async markChunkCompleted(chunk: Chunk, response: AIResponse): Promise<Chunk> {
-    chunk.summary = response.content;
-    chunk.inputTokens = response.inputTokens;
-    chunk.outputTokens = response.outputTokens;
-    chunk.status = 'completed';
-    chunk.completedAt = new Date();
-    chunk.failedAt = null;
-    chunk.lastError = null;
-    return this.chunkRepo.save(chunk);
+    await this.chunkRepo
+      .createQueryBuilder()
+      .update(Chunk)
+      .set({
+        summary: response.content,
+        inputTokens: response.inputTokens,
+        outputTokens: response.outputTokens,
+        status: 'completed',
+        completedAt: new Date(),
+        failedAt: null,
+        lastError: null,
+      })
+      .where('id = :chunkId', { chunkId: chunk.id })
+      .andWhere('status = :status', { status: 'running' })
+      .andWhere('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion })
+      .execute();
+
+    return this.getChunkAfterMissedClaim(chunk.id);
   }
 
   private async markChunkFailed(chunk: Chunk, error: unknown): Promise<Chunk> {
-    chunk.status = 'failed';
-    chunk.failedAt = new Date();
-    chunk.lastError = this.toErrorMessage(error);
-    return this.chunkRepo.save(chunk);
+    await this.chunkRepo
+      .createQueryBuilder()
+      .update(Chunk)
+      .set({
+        status: 'failed',
+        failedAt: new Date(),
+        lastError: this.toErrorMessage(error),
+      })
+      .where('id = :chunkId', { chunkId: chunk.id })
+      .andWhere('status = :status', { status: 'running' })
+      .andWhere('"claimVersion" = :claimVersion', { claimVersion: chunk.claimVersion })
+      .execute();
+
+    return this.getChunkAfterMissedClaim(chunk.id);
   }
 
   private async applySynthesizingJobState(job: Job): Promise<void> {
