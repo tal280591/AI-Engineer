@@ -33,14 +33,14 @@ describe('DispatchChunksHandler', () => {
 
     expect(find).toHaveBeenCalledWith({
       where: { job: { id: jobId } },
-      select: { id: true, maxAttempts: true },
+      select: { id: true },
     });
     expect(addBulk).toHaveBeenCalledTimes(1);
     expect(addBulk).toHaveBeenCalledWith([
       {
         name: 'analyze-chunk',
         data: { jobId, chunkId: 'chunk-1' },
-        opts: { jobId: 'chunk-chunk-1', attempts: 3, backoff: { type: 'exponential', delay: 1000 } },
+        opts: { jobId: 'chunk-chunk-1', attempts: 5, backoff: { type: 'exponential', delay: 1000 } },
       },
       {
         name: 'analyze-chunk',
