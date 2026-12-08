@@ -1,7 +1,8 @@
 import { BeforeApplicationShutdown, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
-import { OutboxService } from '../outbox/outbox.service';
-import { OutboxEventType } from '../outbox/outbox.types';
 import { ChunksService } from './chunks.service';
 import { Chunk } from './entities/chunk.entity';
 
@@ -14,7 +15,7 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly outbox: OutboxService,
+    @InjectQueue('analysis') private readonly queue: Queue,
     private readonly chunks: ChunksService,
   ) {}
 
@@ -39,7 +40,7 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
   }
 
   async recoverBatch(): Promise<void> {
-    const exhausted = await this.dataSource.transaction(async (manager) => {
+    const { terminal, deliveries } = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(Chunk);
       const rows = await repo.createQueryBuilder('chunk')
         .where(`(
@@ -54,6 +55,7 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
         .setOnLocked('skip_locked')
         .getMany();
       const terminal: string[] = [];
+      const deliveries: { jobId: string; chunkId: string; attempts: number }[] = [];
       for (const row of rows) {
         const chunk = await repo.findOneOrFail({ where: { id: row.id }, relations: ['job'] });
         await repo.update(chunk.id, {
@@ -65,14 +67,29 @@ export class ChunkRecoveryService implements OnApplicationBootstrap, BeforeAppli
         if (chunk.attempts >= chunk.maxAttempts) {
           terminal.push(chunk.id);
         } else {
-          await this.outbox.createEvent(manager, {
-            eventType: OutboxEventType.REDISPATCH_CHUNK,
-            payload: { jobId: chunk.job.id, chunkId: chunk.id },
-          });
+          deliveries.push({ jobId: chunk.job.id, chunkId: chunk.id, attempts: chunk.maxAttempts - chunk.attempts });
         }
       }
-      return terminal;
+      return { terminal, deliveries };
     });
-    for (const chunkId of exhausted) await this.chunks.finalizeJobForChunk(chunkId);
+    // Publication happens after commit. Unclaimed chunks become eligible again when the cooldown expires.
+    if (deliveries.length > 0) {
+      try {
+        await this.queue.addBulk(
+          deliveries.map(({ jobId, chunkId, attempts }) => ({
+            name: 'analyze-chunk',
+            data: { jobId, chunkId },
+            opts: {
+              jobId: `recovery-${chunkId}-${randomUUID()}`,
+              attempts,
+              backoff: { type: 'exponential', delay: 1000 },
+            },
+          })),
+        );
+      } catch (error) {
+        this.logger.error('Recovery publication failed; chunks remain eligible for reconciliation', String(error));
+      }
+    }
+    for (const chunkId of terminal) await this.chunks.finalizeJobForChunk(chunkId);
   }
 }
