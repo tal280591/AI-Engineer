@@ -39,7 +39,7 @@ describe('OutboxDispatcher', () => {
     shutdownTimeoutMs: 200,
   };
 
-  const event = Object.assign(new OutboxEvent(), { id: 'event-1', claimVersion: 1 });
+  const event = Object.assign(new OutboxEvent(), { id: 'event-1', claimVersion: 1, eventType: OutboxEventType.CHUNK_TERMINATED });
   const claimEvents = jest.fn<ReturnType<OutboxService['claimEvents']>, Parameters<OutboxService['claimEvents']>>();
   const markPublished = jest.fn<Promise<OutboxTransitionResult>, Parameters<OutboxService['markPublished']>>();
   const markFailed = jest.fn<Promise<OutboxTransitionResult>, Parameters<OutboxService['markFailed']>>();
@@ -74,6 +74,7 @@ describe('OutboxDispatcher', () => {
     await jest.advanceTimersByTimeAsync(0);
 
     const [dispatcherId] = claimEvents.mock.calls[0];
+    expect(claimEvents.mock.calls[0]).toEqual([dispatcherId, options.maxConcurrency, options.leaseDurationMs]);
     expect(markPublished).toHaveBeenCalledWith({ eventId: event.id, dispatcherId, claimVersion: event.claimVersion });
     expect(markFailed).not.toHaveBeenCalled();
   });
