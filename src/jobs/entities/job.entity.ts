@@ -2,7 +2,7 @@ import { Column, Entity, OneToMany, OneToOne, PrimaryColumn } from 'typeorm';
 import { Chunk } from '../../chunks/entities/chunk.entity';
 import { ExecutionPlan } from '../../workflows/entities/execution-plan.entity';
 
-export type JobStatus = 'pending' | 'running' | 'synthesizing' | 'completed' | 'failed';
+export type JobStatus = 'pending' | 'running' | 'synthesis_pending' | 'synthesizing' | 'completed' | 'failed';
 
 @Entity()
 export class Job {
@@ -35,6 +35,15 @@ export class Job {
 
   @Column({ default: 0 })
   synthesisAttempts: number;
+
+  @Column({ type: 'uuid', nullable: true })
+  synthesisExecutionToken: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  synthesisLeaseExpiresAt: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  synthesisNextAttemptAt: Date | null;
 
   @Column({ default: 3 })
   synthesisMaxAttempts: number;
