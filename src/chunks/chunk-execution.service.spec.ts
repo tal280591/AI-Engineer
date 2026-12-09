@@ -15,7 +15,13 @@ describe('ChunkExecutionService', () => {
   };
   const outbox = { createEvent: jest.fn() };
   const manager = { createQueryBuilder: () => qb, findOneOrFail: jest.fn() };
-  const service = new ChunkExecutionService({ createQueryBuilder: () => qb, manager: { transaction: (fn: (m: typeof manager) => unknown) => fn(manager) } } as unknown as Repository<Chunk>, outbox as unknown as OutboxService);
+  const service = new ChunkExecutionService(
+    {
+      createQueryBuilder: () => qb,
+      manager: { transaction: (fn: (m: typeof manager) => unknown) => fn(manager) },
+    } as unknown as Repository<Chunk>,
+    outbox as unknown as OutboxService,
+  );
   beforeEach(() => {
     jest.resetAllMocks();
     manager.findOneOrFail.mockResolvedValue({ job: { id: 'job' } });

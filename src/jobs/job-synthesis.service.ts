@@ -4,18 +4,24 @@ import { AIResponse } from '../ai/ai.interface';
 import { Chunk } from '../chunks/entities/chunk.entity';
 import { JobSynthesisExecutionService } from './job-synthesis-execution.service';
 
-export type SynthesisResult = { outcome: 'COMPLETED' | 'SKIPPED' } | { outcome: 'DELAYED'; until: number } | { outcome: 'FAILED'; error: string };
+export type SynthesisResult =
+  | { outcome: 'COMPLETED' | 'SKIPPED' }
+  | { outcome: 'DELAYED'; until: number }
+  | { outcome: 'FAILED'; error: string };
 
 @Injectable()
 export class JobSynthesisService {
-  constructor(private readonly aiService: AiService, private readonly execution: JobSynthesisExecutionService) {}
+  constructor(
+    private readonly aiService: AiService,
+    private readonly execution: JobSynthesisExecutionService,
+  ) {}
 
   async processQueuedJobSynthesis(id: string): Promise<SynthesisResult> {
     const job = await this.execution.claim(id);
     if (!job) return this.resolveDelivery(id);
     const loaded = await this.execution.loadChunks(id);
     const chunks = [...loaded.chunks].sort((a, b) => a.index - b.index);
-    if (!job.totalChunks || chunks.length !== job.totalChunks || chunks.some(c => c.status !== 'completed')) {
+    if (!job.totalChunks || chunks.length !== job.totalChunks || chunks.some((c) => c.status !== 'completed')) {
       await this.execution.fail(job, 'Invalid synthesis input state', false);
       return this.resolveDelivery(id);
     }
@@ -67,5 +73,4 @@ export class JobSynthesisService {
       chunkSummaries,
     ].join('\n');
   }
-
 }

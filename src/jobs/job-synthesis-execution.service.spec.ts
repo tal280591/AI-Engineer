@@ -8,8 +8,18 @@ describe('JobSynthesisExecutionService', () => {
   const manager = { createQueryBuilder: () => qb };
   const planner = { markStepRunning: jest.fn(), markStepDone: jest.fn(), markStepFailed: jest.fn() };
   const transaction = jest.fn((fn: (m: typeof manager) => unknown) => fn(manager));
-  const service = new JobSynthesisExecutionService({ manager: { transaction } } as unknown as Repository<Job>, planner as unknown as PlannerService);
-  const job = Object.assign(new Job(), { id: 'job', synthesisExecutionToken: 'token', synthesisAttempts: 1, synthesisMaxAttempts: 3, totalInputTokens: 22, totalOutputTokens: 7 });
+  const service = new JobSynthesisExecutionService(
+    { manager: { transaction } } as unknown as Repository<Job>,
+    planner as unknown as PlannerService,
+  );
+  const job = Object.assign(new Job(), {
+    id: 'job',
+    synthesisExecutionToken: 'token',
+    synthesisAttempts: 1,
+    synthesisMaxAttempts: 3,
+    totalInputTokens: 22,
+    totalOutputTokens: 7,
+  });
   const response = { content: 'summary', inputTokens: 9, outputTokens: 5 };
   beforeEach(() => {
     jest.clearAllMocks();
@@ -34,7 +44,15 @@ describe('JobSynthesisExecutionService', () => {
   });
   it('persists summary and token totals with terminal steps', async () => {
     expect(await service.complete(job, response)).toBe(true);
-    expect(qb.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', finalSummary: 'summary', totalInputTokens: 31, totalOutputTokens: 12, synthesisExecutionToken: null }));
+    expect(qb.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'completed',
+        finalSummary: 'summary',
+        totalInputTokens: 31,
+        totalOutputTokens: 12,
+        synthesisExecutionToken: null,
+      }),
+    );
     expect(planner.markStepDone).toHaveBeenCalledWith(job.id, 'COMBINE_RESULTS', manager);
     expect(planner.markStepDone).toHaveBeenCalledWith(job.id, 'FINALIZE', manager);
   });
@@ -45,7 +63,11 @@ describe('JobSynthesisExecutionService', () => {
     expect(qb.andWhere).toHaveBeenCalledWith('"synthesisLeaseExpiresAt" > clock_timestamp()');
     expect(planner.markStepDone).not.toHaveBeenCalled();
   });
-  it.each([[1, true, 'synthesis_pending'], [3, true, 'failed'], [1, false, 'failed']] as const)('attempt %i retryable %s becomes %s', async (attempts, retryable, status) => {
+  it.each([
+    [1, true, 'synthesis_pending'],
+    [3, true, 'failed'],
+    [1, false, 'failed'],
+  ] as const)('attempt %i retryable %s becomes %s', async (attempts, retryable, status) => {
     expect(await service.fail({ ...job, synthesisAttempts: attempts }, 'error', retryable)).toBe(true);
     expect(qb.set).toHaveBeenCalledWith(expect.objectContaining({ status, synthesisExecutionToken: null, synthesisLeaseExpiresAt: null }));
     expect(planner.markStepFailed).toHaveBeenCalledTimes(status === 'failed' ? 2 : 0);

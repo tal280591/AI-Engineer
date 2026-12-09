@@ -5,20 +5,34 @@ import { JobSynthesisService } from './job-synthesis.service';
 
 describe('JobSynthesisService', () => {
   const ai = { generate: jest.fn() };
-  const execution = { claim: jest.fn(), loadChunks: jest.fn(), complete: jest.fn(), fail: jest.fn(), inspect: jest.fn(), expireExhausted: jest.fn() };
+  const execution = {
+    claim: jest.fn(),
+    loadChunks: jest.fn(),
+    complete: jest.fn(),
+    fail: jest.fn(),
+    inspect: jest.fn(),
+    expireExhausted: jest.fn(),
+  };
   const service = new JobSynthesisService(ai as unknown as AiService, execution as unknown as JobSynthesisExecutionService);
   const job = Object.assign(new Job(), { id: 'job', totalChunks: 2, synthesisExecutionToken: 'token' });
   const response = { content: 'summary', inputTokens: 9, outputTokens: 5 };
   beforeEach(() => {
     jest.resetAllMocks();
     execution.claim.mockResolvedValue(job);
-    execution.loadChunks.mockResolvedValue({ chunks: [{ index: 1, status: 'completed', summary: 'second' }, { index: 0, status: 'completed', summary: 'first' }] });
+    execution.loadChunks.mockResolvedValue({
+      chunks: [
+        { index: 1, status: 'completed', summary: 'second' },
+        { index: 0, status: 'completed', summary: 'first' },
+      ],
+    });
     ai.generate.mockResolvedValue(response);
     execution.complete.mockResolvedValue(true);
   });
   it('combines ordered summaries and persists under the claim', async () => {
     expect(await service.processQueuedJobSynthesis(job.id)).toEqual({ outcome: 'COMPLETED' });
-    expect(ai.generate).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringMatching(/first[\s\S]*second/), maxTokens: 500, signal: expect.any(AbortSignal) }));
+    expect(ai.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.stringMatching(/first[\s\S]*second/), maxTokens: 500, signal: expect.any(AbortSignal) }),
+    );
     expect(execution.complete).toHaveBeenCalledWith(job, response);
   });
   it('acknowledges completed redelivery without AI', async () => {

@@ -9,7 +9,11 @@ describe('WorkflowOrchestratorService', () => {
   const manager = { findOneOrFail: jest.fn(), find: jest.fn(), createQueryBuilder: () => qb };
   const outbox = { createEvent: jest.fn() };
   const planner = { markStepRunning: jest.fn(), markStepDone: jest.fn(), markStepFailed: jest.fn() };
-  const service = new WorkflowOrchestratorService({ transaction: (fn: (m: typeof manager) => unknown) => fn(manager) } as unknown as DataSource, outbox as unknown as OutboxService, planner as unknown as PlannerService);
+  const service = new WorkflowOrchestratorService(
+    { transaction: (fn: (m: typeof manager) => unknown) => fn(manager) } as unknown as DataSource,
+    outbox as unknown as OutboxService,
+    planner as unknown as PlannerService,
+  );
   const completed = { status: 'completed', inputTokens: 8, outputTokens: 2 };
   beforeEach(() => {
     jest.resetAllMocks();
@@ -20,7 +24,9 @@ describe('WorkflowOrchestratorService', () => {
   });
   it('persists readiness and publication intent in the same transaction', async () => {
     await service.evaluate('job');
-    expect(qb.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'synthesis_pending', completedChunks: 2, totalInputTokens: 16, totalOutputTokens: 4 }));
+    expect(qb.set).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'synthesis_pending', completedChunks: 2, totalInputTokens: 16, totalOutputTokens: 4 }),
+    );
     expect(outbox.createEvent).toHaveBeenCalledWith(manager, { eventType: OutboxEventType.DISPATCH_SYNTHESIS, payload: { jobId: 'job' } });
     expect(planner.markStepDone).toHaveBeenCalledWith('job', 'PROCESS_UNITS', manager, { completedChunks: 2 });
   });
