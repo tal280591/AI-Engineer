@@ -27,6 +27,7 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
   onApplicationBootstrap(): void {
     if (!this.options.enabled) return;
 
+    for (const type of Object.values(OutboxEventType)) this.registry.getHandler(type);
     this.pollingTask = this.poll().catch((error: unknown) => {
       this.logger.error('Dispatcher polling stopped unexpectedly', this.errorMessage(error));
     });
@@ -53,7 +54,7 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
   }
 
   private async poll(): Promise<void> {
-    const { pollIntervalMs, maxPollIntervalMs, maxConcurrency, leaseDurationMs, eventType } = this.options;
+    const { pollIntervalMs, maxPollIntervalMs, maxConcurrency, leaseDurationMs } = this.options;
     const signal = this.stopPolling.signal;
     let interval = pollIntervalMs;
 
@@ -65,12 +66,7 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
       }
 
       try {
-        const types = [eventType, ...Object.values(OutboxEventType).filter((type) => type !== eventType)];
-        const events: OutboxEvent[] = [];
-        for (const type of types) {
-          if (events.length >= capacity) break;
-          events.push(...(await this.outboxService.claimEvents(this.dispatcherId, capacity - events.length, leaseDurationMs, type)));
-        }
+        const events = await this.outboxService.claimEvents(this.dispatcherId, capacity, leaseDurationMs);
         if (signal.aborted) return;
 
         if (events.length) {
