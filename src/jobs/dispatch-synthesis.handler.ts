@@ -22,12 +22,12 @@ export class DispatchSynthesisHandler implements OutboxHandler {
     if (typeof jobId !== 'string' || !jobId.trim()) throw new Error('Missing jobId');
     signal.throwIfAborted();
     const job = await this.jobs.findOneByOrFail({ id: jobId });
-    if (job.status !== 'synthesizing') return;
+    if (job.status !== 'synthesis_pending' && job.status !== 'synthesizing') return;
     signal.throwIfAborted();
     await this.queue.add(
       JOB_SYNTHESIS_JOB_NAME,
       { jobId },
-      { jobId: `synthesis-${jobId}`, attempts: job.synthesisMaxAttempts, backoff: { type: 'exponential', delay: 1000 } },
+      { jobId: `synthesis-${jobId}`, attempts: 5, backoff: { type: 'exponential', delay: 1000 } },
     );
   }
 }
