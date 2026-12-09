@@ -1,3 +1,4 @@
+import { JobSynthesisExecutionService } from './job-synthesis-execution.service';
 import { WorkflowOrchestratorService } from '../workflows/workflow-orchestrator.service';
 import { ChunkTerminatedHandler } from '../workflows/chunk-terminated.handler';
 import { DispatchSynthesisHandler } from './dispatch-synthesis.handler';
@@ -41,6 +42,7 @@ import { WorkflowsModule } from '../workflows/workflow.module';
     JobsService,
     JobSynthesisProcessor,
     JobSynthesisService,
+    JobSynthesisExecutionService,
     DispatchChunksHandler,
     WorkflowOrchestratorService,
     ChunkTerminatedHandler,
