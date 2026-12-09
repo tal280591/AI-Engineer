@@ -18,14 +18,7 @@ describe('ChunksService', () => {
   let service: ChunksService;
   beforeEach(() => {
     jest.resetAllMocks();
-    service = new ChunksService(
-      jobRepo as unknown as Repository<Job>,
-      chunkRepo as unknown as Repository<Chunk>,
-      jobSynthesisQueue as unknown as Queue,
-      aiService as unknown as AiService,
-      execution as unknown as ChunkExecutionService,
-      plannerService as unknown as PlannerService,
-    );
+    service = new ChunksService(aiService as unknown as AiService, execution as unknown as ChunkExecutionService);
   });
   it('acknowledges completed chunks without invoking AI', async () => {
     execution.claim.mockResolvedValue(null);
@@ -65,119 +58,6 @@ describe('ChunksService', () => {
     execution.inspect.mockResolvedValue(makeChunk({ status: 'processing', leaseExpiresAt: new Date(Date.now() + 60000) }));
     expect((await service.processQueuedChunk('chunk-1')).outcome).toBe('DELAYED');
   });
-  it('queues final synthesis for the parent job after a chunk event completes all chunks', async () => {
-    const job = makeJob({ id: 'job-for-chunk' });
-    const chunk = makeChunk({ id: 'chunk-for-event', job });
-    const completed = makeChunk({
-      index: 0,
-      status: 'completed',
-      summary: 'done',
-      inputTokens: 8,
-      outputTokens: 2,
-    });
-    const jobWithChunks = makeJob({ id: job.id, chunks: [completed] });
-    chunkRepo.findOne.mockResolvedValue(chunk);
-    jobRepo.findOne.mockResolvedValue(jobWithChunks);
-
-    const result = await service.finalizeJobForChunk(chunk.id);
-
-    expect(result.job.status).toBe('synthesizing');
-    expect(result.job.totalInputTokens).toBe(8);
-    expect(result.job.totalOutputTokens).toBe(2);
-    expect(jobSynthesisQueue.add).toHaveBeenCalledWith(
-      JOB_SYNTHESIS_JOB_NAME,
-      { jobId: job.id },
-      expect.objectContaining({
-        jobId: `synthesis-${job.id}`,
-        attempts: 3,
-      }),
-    );
-  });
-
-  it('finalizes a job from chunk state without double-counting tokens', async () => {
-    const completed = makeChunk({
-      index: 0,
-      status: 'completed',
-      summary: 'summary one',
-      inputTokens: 10,
-      outputTokens: 3,
-    });
-    const retryableFailed = makeChunk({
-      index: 1,
-      status: 'pending',
-      attempts: 1,
-      maxAttempts: 3,
-    });
-    const job = makeJob({ chunks: [retryableFailed, completed] });
-    jobRepo.findOne.mockResolvedValue(job);
-
-    const result = await service.finalizeJobStatus(job.id);
-
-    expect(result.hasRetryableFailures).toBe(true);
-    expect(job.status).toBe('running');
-    expect(job.completedChunks).toBe(1);
-    expect(job.totalInputTokens).toBe(10);
-    expect(job.totalOutputTokens).toBe(3);
-    expect(job.finalSummary).toBeNull();
-    expect(job.lastError).toContain('retryable failed chunks');
-    expect(jobSynthesisQueue.add).not.toHaveBeenCalled();
-  });
-
-  it('queues synthesis instead of completing the job when every chunk completed', async () => {
-    const first = makeChunk({
-      index: 0,
-      status: 'completed',
-      summary: 'first',
-      inputTokens: 5,
-      outputTokens: 2,
-    });
-    const second = makeChunk({
-      index: 1,
-      status: 'completed',
-      summary: 'second',
-      inputTokens: 7,
-      outputTokens: 3,
-    });
-    const job = makeJob({ chunks: [second, first] });
-    jobRepo.findOne.mockResolvedValue(job);
-
-    const result = await service.finalizeJobStatus(job.id);
-
-    expect(result.hasRetryableFailures).toBe(false);
-    expect(job.status).toBe('synthesizing');
-    expect(job.completedChunks).toBe(2);
-    expect(job.totalInputTokens).toBe(12);
-    expect(job.totalOutputTokens).toBe(5);
-    expect(job.finalSummary).toBeNull();
-    expect(job.completedAt).toBeNull();
-    expect(jobSynthesisQueue.add).toHaveBeenCalledWith(
-      JOB_SYNTHESIS_JOB_NAME,
-      { jobId: job.id },
-      expect.objectContaining({
-        jobId: `synthesis-${job.id}`,
-        attempts: 3,
-      }),
-    );
-  });
-
-  it('marks the job failed when a chunk exhausts retry attempts', async () => {
-    const exhausted = makeChunk({
-      status: 'failed',
-      attempts: 3,
-      maxAttempts: 3,
-      lastError: 'still failing',
-    });
-    const job = makeJob({ chunks: [exhausted] });
-    jobRepo.findOne.mockResolvedValue(job);
-
-    const result = await service.finalizeJobStatus(job.id);
-
-    expect(result.hasRetryableFailures).toBe(false);
-    expect(job.status).toBe('failed');
-    expect(job.lastError).toContain('exhausted retry attempts');
-    expect(job.failedAt).toBeInstanceOf(Date);
-    expect(jobSynthesisQueue.add).not.toHaveBeenCalled();
-  });
 });
 
 function makeJob(overrides: Partial<Job> = {}): Job {
@@ -192,6 +72,9 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     finalSummaryInputTokens: 0,
     finalSummaryOutputTokens: 0,
     synthesisAttempts: 0,
+    synthesisExecutionToken: null,
+    synthesisLeaseExpiresAt: null,
+    synthesisNextAttemptAt: null,
     synthesisMaxAttempts: 3,
     synthesisLastError: null,
     synthesisStartedAt: null,
