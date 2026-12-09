@@ -22,13 +22,14 @@ export class WorkflowOrchestratorService {
       const completed = chunks.filter((chunk) => chunk.status === 'completed');
       const failed = chunks.some((chunk) => chunk.status === 'failed');
       const ready = job.totalChunks > 0 && completed.length === job.totalChunks && chunks.length === job.totalChunks;
-      const status = failed ? 'failed' : ready ? 'synthesizing' : 'running';
+      const status = failed ? 'failed' : ready ? 'synthesis_pending' : 'running';
       const error = failed ? 'One or more chunks permanently failed' : null;
       const result = await manager
         .createQueryBuilder()
         .update(Job)
         .set({
           status,
+          synthesisNextAttemptAt: ready && !failed ? () => 'clock_timestamp()' : null,
           completedChunks: completed.length,
           totalInputTokens: completed.reduce((sum, chunk) => sum + chunk.inputTokens, 0),
           totalOutputTokens: completed.reduce((sum, chunk) => sum + chunk.outputTokens, 0),
