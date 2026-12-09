@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job as BullJob } from 'bullmq';
+import { Job as BullJob, DelayedError, UnrecoverableError } from 'bullmq';
 
 import { JOB_SYNTHESIS_JOB_NAME, JOB_SYNTHESIS_QUEUE_NAME } from './job-synthesis.constants';
 import { JobSynthesisService } from './job-synthesis.service';
@@ -30,9 +30,16 @@ export class JobSynthesisProcessor extends WorkerHost {
    * - Tools: receives a dedicated synthesis queue job.
    * - Memory: the service verifies durable job/chunk state before provider use.
    */
-  async process(job: BullJob<JobSynthesisData>): Promise<void> {
+  async process(job: BullJob<JobSynthesisData>, token?: string): Promise<void> {
     if (job.name !== JOB_SYNTHESIS_JOB_NAME) return;
 
-    await this.synthesisService.processQueuedJobSynthesis(job.data.jobId);
+    if (job.id !== `synthesis-${job.data.jobId}`) throw new UnrecoverableError('Invalid synthesis delivery identity');
+    const result = await this.synthesisService.processQueuedJobSynthesis(job.data.jobId);
+    if (result.outcome === 'DELAYED') {
+      if (!token) throw new Error('Missing BullMQ lock token');
+      await job.moveToDelayed(result.until, token);
+      throw new DelayedError();
+    }
+    if (result.outcome === 'FAILED') throw new UnrecoverableError(result.error);
   }
 }
