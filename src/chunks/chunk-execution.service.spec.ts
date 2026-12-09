@@ -1,3 +1,4 @@
+import { OutboxService } from '../outbox/outbox.service';
 import { Repository } from 'typeorm';
 import { ChunkExecutionService } from './chunk-execution.service';
 import { Chunk } from './entities/chunk.entity';
@@ -12,9 +13,12 @@ describe('ChunkExecutionService', () => {
     setParameter: jest.fn(),
     execute: jest.fn(),
   };
-  const service = new ChunkExecutionService({ createQueryBuilder: () => qb } as unknown as Repository<Chunk>);
+  const outbox = { createEvent: jest.fn() };
+  const manager = { createQueryBuilder: () => qb, findOneOrFail: jest.fn() };
+  const service = new ChunkExecutionService({ createQueryBuilder: () => qb, manager: { transaction: (fn: (m: typeof manager) => unknown) => fn(manager) } } as unknown as Repository<Chunk>, outbox as unknown as OutboxService);
   beforeEach(() => {
     jest.resetAllMocks();
+    manager.findOneOrFail.mockResolvedValue({ job: { id: 'job' } });
     for (const fn of [qb.update, qb.set, qb.where, qb.andWhere, qb.returning, qb.setParameter]) fn.mockReturnValue(qb);
   });
 
@@ -42,6 +46,7 @@ describe('ChunkExecutionService', () => {
     const chunk = Object.assign(new Chunk(), { id: 'id', executionToken: 'token', attempts, maxAttempts: 3 });
     expect(await service.fail(chunk, 'error', retryable)).toBe(true);
     expect(qb.set).toHaveBeenCalledWith(expect.objectContaining({ status, executionToken: null, leaseExpiresAt: null }));
+    expect(outbox.createEvent).toHaveBeenCalledTimes(status === 'failed' ? 1 : 0);
   });
 
   it('finalizes expired last attempts conditionally', async () => {
